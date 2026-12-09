@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""Профиль клиентов САМ ПЛАСТ — готовит данные для страницы.
+
+Что делает:
+  1. Берёт историю 1С (сохранённые файлы до ноября 2026) и свежую выгрузку pull_1c.py (с ноября 2026 по сегодня).
+  2. Для каждого клиента на конец каждого месяца с января 2024 (и на сегодня) считает простые числа:
+     сколько дней ждёт оплаты самая старая неоплаченная отгрузка, долг, прибыль за год,
+     тонны за 6 и 3 месяца против тех же месяцев год назад, в скольких месяцах из 12 были покупки.
+  3. Кладёт эти числа в страницу «Профиль клиентов.html» (в корне проекта).
+Баллы, цвета, сигналы и прогноз считает сама страница — поэтому любую настройку там можно поменять и сразу увидеть итог.
+Каждый день сохраняет сегодняшние числа по клиентам в data/live/days (90 дней). С 8 декабря 2026 страница их не показывает
+(блок «Что изменилось» убран по просьбе пользователя); дневник оставлен, чтобы его можно было вернуть."""
+import os, re, json, glob, calendar, collections, datetime as dt
+import numpy as np, pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__)); SC = os.path.dirname(HERE)
+DATA = os.path.join(SC, 'data'); LIVE = os.path.join(DATA, 'live'); DAYS = os.path.join(LIVE, 'days')
+PAGE = os.path.join(SC, 'Профиль клиентов.html')
+rows = lambda p: json.load(open(p, encoding='utf-8'))['rows']
+META = json.load(open(os.path.join(LIVE, 'meta.json'), encoding='utf-8'))
+ASOF = dt.datetime.fromisoformat(META['asof']); LIVE_FROM = META['live_from'][:7]
+cards = {r['КодК']: r for r in rows(os.path.join(LIVE, 'cards.json'))}
+
+# ---------- 1. Какие карточки 1С считаем одним клиентом ----------
+MANUAL = {
+    'Coca-Cola (все юрлица)': ['000000016', '000000892', '000000884', '000000343', '000000485', '000000220'],
+    'International Beverages Tashkent (Pepsi)': ['000000012', '000000378'],
+    'Hydrolife (все карточки)': ['000000041', '000000324', '000000084', '000000176'],
+    'ALVIERO / FABRICCANTE': ['000000284', '000000021'],
+}
+unit_of = {c: name for name, codes in MANUAL.items() for c in codes}
+for c, r in cards.items():                      # группа 1С = один клиент (кроме групп 002 и 003)
+    if c not in unit_of:
+        unit_of[c] = f"{r['Группа']} (группа)" if r['ГрКод'] and r['ГрКод'] not in ('000000002', '000000003') else r['Имя'].strip()
+same = collections.Counter(unit_of[c] for c in cards if unit_of[c] == cards[c]['Имя'].strip())
+for c in cards:                                 # одинаковые имена у разных карточек — добавляем код
+    if unit_of[c] == cards[c]['Имя'].strip() and same[unit_of[c]] > 1: unit_of[c] = f"{cards[c]['Имя'].strip()} [{c[-4:]}]"
+plain = {cards[c]['Имя'].strip(): unit_of[c] for c in cards}
+for c in cards:                                 # «(Давальческий)», «(Тара)», «Тара» — к основной карточке
+    base = re.sub(r'\s*(\((Давальческий|Тара)\)|Тара)\s*$', '', cards[c]['Имя'].strip(), flags=re.I).strip()
+    if base != cards[c]['Имя'].strip() and base in plain: unit_of[c] = plain[base]
+    if cards[c]['Имя'].startswith('Olami Kandilho'): unit_of[c] = 'Olami Kandilho (Таджикистан)'
+internal = {c for c, r in cards.items() if r['ТипК'] == 'Внутренний'}
+# карточки тары: ящики, которые клиент должен вернуть («(Тара)», «Тара» в конце имени; у Coca-Cola — COCA COLA (Ургенч))
+TARA = {c for c in cards if re.search(r'(\(Тара\)|Тара)\s*$', cards[c]['Имя'].strip(), flags=re.I)} | {'000000220'}
+# срок оплаты и лимит из карточки 1С (правило группы главнее карточки); у кого не проверяем срок
+NO_TERM = {'000000016', '000000892', '000000884', '000000343', '000000485', '000000220', '000001035', '000000899'}  # Coca-Cola, PET AGRO, PUREMILKY
+def term_of(c):
+    r = cards[c]; d = r['ГрДней'] if r.get('ГрДней') else r['Дней']; l = r['ГрЛимит'] if r.get('ГрЛимит') else r['Лимит']
+    return int(d or 0), float(l or 0)
+
+# ---------- 2. По месяцам: выручка, себестоимость, тонны, продажи, оплаты, долг ----------
+MONTHS = [f'{y}-{m:02d}' for y in range(2023, ASOF.year + 1) for m in range(1, 13) if (y, m) <= (ASOF.year, ASOF.month)]
+L = len(MONTHS) - 1                             # последний месяц — текущий, идёт до сегодня
+FRAC = min(1.0, (ASOF.day - 1 + ASOF.hour / 24) / calendar.monthrange(ASOF.year, ASOF.month)[1])
+YEARS = sorted({int(mo[:4]) for mo in MONTHS if mo < LIVE_FROM})
+REV = [r for y in YEARS for r in rows(os.path.join(DATA, f'rev_{y}.json')) if r['Мес'][:7] < LIVE_FROM] + \
+      [r for r in rows(os.path.join(LIVE, 'rev.json')) if r['Мес'][:7] >= LIVE_FROM]
+AR = [r for y in YEARS for r in rows(os.path.join(DATA, f'ar_{y}.json')) if r['Мес'][:7] < LIVE_FROM] + \
+     [r for r in rows(os.path.join(LIVE, 'ar.json')) if r['Мес'][:7] >= LIVE_FROM]
+acc = collections.defaultdict(lambda: collections.defaultdict(float))
+for r in REV:
+    if not r['КодК']: continue
+    k = (r['КодК'], r['Мес'][:7]); acc[k]['Выручка'] += r['Выручка']; acc[k]['Себест'] += r['Себест']
+    if r['Кат'] in ('Преформа', 'Колпачки', 'Ручка'): acc[k]['Тонн'] += r['Тонн']
+OTK = [r for r in rows(os.path.join(DATA, 'otkat.json')) if r['Мес'][:7] < LIVE_FROM] +       [r for r in rows(os.path.join(LIVE, 'otkat.json')) if r['Мес'][:7] >= LIVE_FROM]
+for r in OTK:                                   # откат снабженцу (счёт 9400 «Бонус Снабженцу») — вычитаем из прибыли
+    if r['КодК']: acc[(r['КодК'], r['Мес'][:7])]['Откат'] += r['Откат']
+for r in AR:                                    # счёт 4000: продажи, оплаты, зачёты закупок, корректировки, переоценка
+    k = (r['КодК'], r['Мес'][:7]); acc[k]['Продажи'] += r['Продажи']; acc[k]['Оплаты'] += r['Оплаты']
+    acc[k]['Движение'] += r['Продажи'] - r['Оплаты'] + r['Поступл'] + r['Корр'] + r['Переоц']
+m = pd.DataFrame([{'КодК': k[0], 'Мес': k[1], **v} for k, v in acc.items()])
+m = m[m['Мес'].isin(MONTHS) & ~m['КодК'].isin(internal) & m['КодК'].isin(cards)]
+full = pd.MultiIndex.from_product([sorted(set(m['КодК']) | {c for c in cards if c not in internal and cards[c]['Ост2024']}), MONTHS], names=['КодК', 'Мес'])
+m = m.set_index(['КодК', 'Мес']).reindex(full).fillna(0).reset_index()
+mv23 = m[m['Мес'] < '2024-01'].groupby('КодК')['Движение'].sum()
+m['Долг'] = m.groupby('КодК')['Движение'].cumsum() + m['КодК'].map(lambda c: cards[c]['Ост2024'] - mv23.get(c, 0))
+now = m[m['Мес'] == MONTHS[-1]].set_index('КодК')['Долг']      # сверка: наш долг сегодня = остаток 1С по каждой карточке
+bad = [(v, cards[c].get('ОстСейчас', 0)) for c, v in now.items() if abs(v - cards[c].get('ОстСейчас', 0)) > 0.05]
+RECON = dict(cards=len(bad), usd=round(sum(abs(v - b) for v, b in bad), 2))
+print('reconciliation with 1C balance:', RECON, flush=True)
+m['Клиент'] = m['КодК'].map(unit_of)
+m['ДолгТ'] = np.where(m['КодК'].isin(TARA), m['Долг'], 0.0)
+COLS = ['Выручка', 'Себест', 'Откат', 'Тонн', 'Продажи', 'Оплаты', 'Долг', 'ДолгТ']
+um = m.groupby(['Клиент', 'Мес'])[COLS].sum()
+card_rev = m.groupby('КодК')['Выручка'].sum()
+unit_cards = collections.defaultdict(list)
+for c in cards:
+    if c not in internal: unit_cards[unit_of[c]].append(c)
+def manager(u):                                 # менеджер из самой большой по выручке карточки клиента
+    cs = unit_cards[u]; return (cards[max(cs, key=lambda c: card_rev.get(c, 0))]['Менеджер'] or '') if cs else ''
+def main_card(u):
+    cs = [c for c in unit_cards[u] if c not in TARA] or unit_cards[u]; return max(cs, key=lambda c: card_rev.get(c, 0)) if cs else None
+
+# ---------- 3. Отгрузки по дням и «возраст» неоплаченного долга (FIFO) ----------
+deb = collections.defaultdict(lambda: collections.defaultdict(float)); debT = collections.defaultdict(lambda: collections.defaultdict(float))
+DEB = [r for i in range(1, 7) for r in rows(os.path.join(SC, 'limit_check', f'deb_{i}.json')) if r['День'][:7] < LIVE_FROM] + \
+      [r for r in rows(os.path.join(LIVE, 'deb.json')) if r['День'][:7] >= LIVE_FROM]
+for r in DEB:
+    if r['Орг'] == 'SAM PLAST' and r['КодК'] in unit_of and r['КодК'] not in internal:
+        (debT if r['КодК'] in TARA else deb)[unit_of[r['КодК']]][dt.date.fromisoformat(r['День'][:10])] += r['Дт']
+deb = {u: sorted(d.items()) for u, d in deb.items()}; debT = {u: sorted(d.items()) for u, d in debT.items()}
+DEB_START = dt.date(2023, 10, 1)
+BREAKS = (30, 60, 90, 120, 180, 270, 365)
+
+def aging(u, end, debt, src=None):
+    """Оплаты закрывают самые старые отгрузки (FIFO). Возвращает: сколько дней ждёт оплаты самая старая
+    неоплаченная отгрузка и сколько долга старше 30, 60, 90, 120, 180, 270, 365 дней. Долг до $100 не считаем."""
+    older = [0.0] * len(BREAKS)
+    if debt <= 100: return 0, older
+    tol = min(100.0, 0.01 * debt); left, oldest = debt, end
+    for d, a in reversed([x for x in (deb if src is None else src).get(u, []) if x[0] <= end]):
+        if left > tol: oldest = d
+        take = min(a, left); left -= take
+        for k, b in enumerate(BREAKS):
+            if (end - d).days > b: older[k] += take
+        if left <= 0.005: break
+    if left > 0.005:                            # старше истории отгрузок (до октября 2023)
+        if left > tol: oldest = DEB_START
+        for k, b in enumerate(BREAKS):
+            if (end - DEB_START).days > b: older[k] += left
+    return (end - oldest).days, older
+
+# ---------- 4. Числа для страницы: по клиенту на конец каждого месяца с января 2024 и на сегодня ----------
+EV = MONTHS.index('2024-01')
+def month_end(i):
+    y, mo = map(int, MONTHS[i].split('-')); return min(dt.date(y, mo, calendar.monthrange(y, mo)[1]), ASOF.date())
+def blend(x, keep_last=False):
+    """Текущий месяц не закончен: сдвигаем окна так, чтобы «12 месяцев» и «3 месяца» кончались сегодня."""
+    y = FRAC * x + (1 - FRAC) * np.r_[0.0, x[:-1]]
+    y[L] = x[L] if keep_last else x[L] + (1 - FRAC) * x[L - 1]
+    return y
+FIELDS = ['a', 'd', 'o', 'gp', 'ad', 'rv', 'x6', 'y6', 'x3', 'y3', 'ac', 'sp', 's3', 'p3', 'ok', 'tr', 'ta']
+# a  — дней ждёт оплаты самая старая неоплаченная отгрузка   d  — долг, $        o — долг старше 30/60/90/120/180/270/365 дней
+# gp — валовая прибыль за 12 мес   ad — средний долг   rv — выручка за 12 мес   x6/y6 — объём за 6 мес / те же месяцы год назад
+# x3/y3 — то же за 3 мес   ac — месяцев с покупками из 12   sp — сколько месяцев клиент с нами (не больше 12)   s3/p3 — куплено/оплачено за 3 мес
+# ok — откат снабженцу за 12 мес (уже вычтен из gp)   tr — долг за тару (ящики), $   ta — дней не возвращается самая старая тара
+# a, o считаются без тары: тара — отдельная часть балла
+clients, quiet = [], []
+for u in sorted(set(um.index.get_level_values(0))):
+    g = um.loc[u].reindex(MONTHS).fillna(0)
+    A = {k: g[k].values.astype(float) for k in COLS}
+    B = {k: blend(A[k], k == 'Долг') for k in COLS} if FRAC < 1 else A
+    sold = [k for k in range(len(MONTHS)) if A['Выручка'][k] > 0]
+    first = sold[0] if sold else None
+    tonnes = A['Тонн'].sum() > 0.5              # объём меряем в тоннах продукции; у кого тонн нет — в долларах выручки
+    vol = 'Тонн' if tonnes else 'Выручка'
+    mc = main_card(u); tm, lm = term_of(mc) if mc else (0, 0.0)
+    grp = (cards[mc]['Группа'] or '') if mc and (cards[mc].get('ГрДней') or cards[mc].get('ГрЛимит')) else ''   # срок/лимит из правила группы 1С
+    c = dict(n=u, m=manager(u), t=int(tonnes), tm=tm, lm=lm, ht=int(any(x in TARA for x in unit_cards[u])), mc=mc or '', mcn=(cards[mc]['Имя'].strip() if mc else ''), grp=grp, nt=int(any(x in NO_TERM for x in unit_cards[u])), **{f: [] for f in FIELDS})
+    for i in range(EV, L + 1):
+        S = B if i == L else A
+        rev12 = S['Выручка'][i - 11:i + 1].sum()
+        if rev12 <= 0:                          # за 12 месяцев ничего не купил — в этом месяце не оцениваем
+            for f in FIELDS: c[f].append(None)
+            continue
+        debt, tdebt = A['Долг'][i], A['ДолгТ'][i]
+        age, older = aging(u, month_end(i), debt - tdebt)
+        tage = aging(u, month_end(i), tdebt, debT)[0]
+        span = 12 if first in (None, 0) else min(12, max(1, i - first + 1))
+        k6, k3 = min(6, i - 11), min(3, i - 11)
+        v = S[vol]
+        val = dict(a=age, d=round(debt), o=[round(x) for x in older],
+                   gp=round(rev12 - S['Себест'][i - 11:i + 1].sum() - S['Откат'][i - 11:i + 1].sum()), ok=round(S['Откат'][i - 11:i + 1].sum()),
+                   tr=round(tdebt), ta=tage, ad=round(np.clip(S['Долг'][i - span + 1:i + 1], 0, None).mean()), rv=round(rev12),
+                   x6=round(v[i - k6 + 1:i + 1].sum(), 2), y6=round(v[i - k6 - 11:i - 11].sum(), 2),
+                   x3=round(v[i - k3 + 1:i + 1].sum(), 2), y3=round(v[i - k3 - 11:i - 11].sum(), 2),
+                   ac=int((S['Выручка'][i - 11:i + 1] > 0).sum()), sp=span,
+                   s3=round(S['Продажи'][i - 2:i + 1].sum()), p3=round(S['Оплаты'][i - 2:i + 1].sum()))
+        for f in FIELDS: c[f].append(val[f])
+    c['s6'] = round(B['Продажи'][L - 5:L + 1].sum())   # продажи за 6 мес по сегодня — для лимита в понедельничном отчёте
+    if c['a'][-1] is not None: clients.append(c); continue
+    debt_now = A['Долг'][L]
+    if not sold and abs(debt_now) < 1: continue   # с 2023 ничего не покупал и ничего не должен
+    k = sold[-1] if sold else None
+    quiet.append(dict(n=u, m=c['m'], last=MONTHS[k] if sold else None, rev=round(A['Выручка'][max(0, k - 11):k + 1].sum()) if sold else 0,
+                      d=round(debt_now)))
+    if any(x is not None for x in c['a']): clients.append(c)   # раньше оценивался — история нужна для проверки прогноза
+quiet.sort(key=lambda q: (-max(q['d'], 0), -q['rev']))
+print('scored today', sum(c['a'][-1] is not None for c in clients), '| with history', len(clients), '| no sales in 12 months', len(quiet), flush=True)
+
+# ---------- 5. Дневник: сегодняшние числа по клиентам (на странице не показываются) ----------
+os.makedirs(DAYS, exist_ok=True)
+day = ASOF.date().isoformat()
+json.dump(dict(asof=META['asof'], v={c['n']: [c[f][-1] for f in FIELDS] for c in clients if c['a'][-1] is not None}),
+          open(os.path.join(DAYS, day + '.json'), 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+older_days = sorted(p for p in glob.glob(os.path.join(DAYS, '*.json')) if os.path.basename(p)[:10] < day)
+for p in older_days[:-90]: os.remove(p)            # храним 90 дней
+
+# ---------- 6. Страница ----------
+data = dict(asof=META['asof'], months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
+            clients=clients, quiet=quiet, built=dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))
+js = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
+html = open(os.path.join(HERE, 'page.html'), encoding='utf-8').read().replace('/*DATA*/null', js)
+tmp = PAGE + '.tmp'; open(tmp, 'w', encoding='utf-8').write(html); os.replace(tmp, PAGE)
+print('asof', META['asof'], 'page MB', round(len(html.encode('utf-8')) / 1e6, 2), flush=True)

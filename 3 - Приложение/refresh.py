@@ -1,0 +1,36 @@
+# -*- coding: utf-8 -*-
+"""Ежедневное обновление «Профиля клиентов».
+1. pull_1c.py — читает 1С через OData (только чтение) в data\\live.
+2. score.py   — готовит данные по клиентам и собирает страницу «Профиль клиентов.html».
+3. weekly.py  — по понедельникам: Excel со сроками и лимитами, письма менеджерам (Word), текст для Telegram — в папку «Понедельник».
+Запускается задачей Windows «SamPlast client score refresh» каждый день в 06:00 или файлом «Обновить из 1С.bat».
+Если шаг не прошёл, старая страница остаётся как была, а причина пишется в refresh_log.txt.
+Старое приложение «Живой балл» (папки 1, 2, 4 и build_app.py) больше не обновляется."""
+import os, sys, subprocess, datetime as dt, time
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.join(HERE, 'refresh_log.txt')
+STEPS = [(HERE, 'pull_1c.py'), (HERE, 'score.py'), (HERE, 'weekly.py')]   # weekly.py пишет отчёт только по понедельникам
+
+def log(msg):
+    line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}"
+    print(line, flush=True)
+    with open(LOG, 'a', encoding='utf-8') as f: f.write(line + '\n')
+
+def main():
+    t0 = time.time(); log('refresh started')
+    env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    for folder, script in STEPS:
+        t = time.time()
+        r = subprocess.run([sys.executable, script], cwd=folder, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        tail = [l for l in (r.stdout + '\n' + r.stderr).strip().splitlines() if l.strip()][-3:]
+        if r.returncode != 0:
+            log(f'FAILED at {script}: ' + ' | '.join(tail)[-600:])
+            log('the page was NOT updated; the previous version stays')
+            return 1
+        key = [l for l in (r.stdout or '').splitlines() if l.startswith(('pulled', 'reconciliation', 'scored', 'asof', 'weekly', 'not Monday'))]
+        log(f'ok {script} ({time.time() - t:.0f} s) ' + ' '.join(key)[:400])
+    log(f'refresh finished in {time.time() - t0:.0f} s')
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main())

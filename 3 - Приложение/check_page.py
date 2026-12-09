@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+"""Проверка страницы «Профиль клиентов.html»: считает те же правила заново на Python (настройки по умолчанию)
+и сравнивает каждый месяц каждого клиента с тем, что посчитала страница (её скрипт запускается в Node через check_page.js).
+Запуск: python check_page.py   →   должно быть: worst score diff ≤ 0.01, colour differences 0, signal-count differences 0."""
+import json, re, sys, io, os, statistics, subprocess, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+page = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), 'Профиль клиентов.html')
+js_out = os.path.join(tempfile.gettempdir(), 'svetofor_check.json')
+r = subprocess.run(['node', os.path.join(HERE, 'check_page.js'), page, js_out], capture_output=True, text=True, encoding='utf-8')
+if r.returncode: sys.exit('node failed: ' + r.stderr[-800:])
+print(r.stdout.strip())
+h = io.open(page, encoding='utf-8').read()
+D = json.loads(re.search(r'const DATA = (.*?);\n', h, re.S).group(1))
+J = json.load(io.open(js_out, encoding='utf-8'))
+S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10)
+M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
+lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
+def v(c, i): return {f: c[f][i] for f in FL}
+sc = [[None] * N for _ in CL]; col = [[None] * N for _ in CL]; sig = [[None] * N for _ in CL]
+for i in range(N):
+    ks = [k for k, c in enumerate(CL) if c['a'][i] is not None]
+    ep = {k: CL[k]['gp'][i] * 12 / CL[k]['sp'][i] - S['rate'] / 100 * CL[k]['ad'][i] for k in ks}
+    order = sorted(ks, key=lambda k: -ep[k]); pos = {}
+    j = 0
+    while j < len(order):                       # одинаковая прибыль -> среднее место
+        e = j
+        while e + 1 < len(order) and ep[order[e + 1]] == ep[order[j]]: e += 1
+        for t in range(j, e + 1): pos[order[t]] = (j + e) / 2 + 1
+        j = e + 1
+    n = len(ks)
+    for k in ks:
+        x = v(CL[k], i)
+        ht = CL[k]['ht']
+        pay = (S['wP'] + (0 if ht else S['wT'])) * (1 - lin(x['a'], S['payFull'], S['payZero']))
+        prof = S['wE'] * ((n - pos[k]) / (n - 1) if n > 1 else 1)
+        grow = S['wG'] * lin(100 * x['x6'] / x['y6'], S['gZero'], S['gFull']) if x['y6'] > 0 else S['wG'] * (0.75 if x['x6'] > 0 else 0.5)
+        reg = S['wR'] * min(1, x['ac'] / x['sp'])
+        tara = S['wT'] * ((1 - lin(x['ta'], S['taraFull'], S['taraZero'])) if x['tr'] > 100 else 1) if ht else 0
+        raw = pay + prof + grow + reg + tara
+        c = CL[k]; late = c['tm'] > 0 and not c['nt'] and x['a'] > c['tm'] + S['termPlus']   # срок из 1С просрочен
+        dl = x['d'] - x['tr']; over = not c['nt'] and (dl > c['lm'] if c['lm'] > 1 else c['lm'] == 1 and dl > 100)   # долг сверх лимита из 1С
+        stuck = x['o'][BR.index(S['stuckDays'])] >= S['minUsd'] or late or over
+        sc[k][i] = (min(raw, S['red'] - 1) if stuck else raw, stuck)
+for k, c in enumerate(CL):
+    prev = None
+    for i in range(N):
+        if sc[k][i] is None: prev = None; continue
+        s, stuck = sc[k][i]
+        g, r_, b = S['green'], S['red'], S['buf']
+        if prev == 2: g -= b; r_ -= b
+        elif prev == 1: g += b; r_ -= b
+        elif prev == 0: g += b; r_ += b
+        cc = 0 if stuck else (2 if s >= g else 1 if s >= r_ else 0)
+        col[k][i] = cc; prev = cc
+        hist = [c['a'][j] for j in range(max(0, i - 12), i) if c['a'][j] is not None]
+        usual = statistics.median(hist) if hist else None
+        x = v(c, i); cnt = 0
+        if usual is not None and x['a'] >= S['sAge'] and x['a'] >= usual + S['sPlus'] and x['o'][0] >= S['minUsd']: cnt += 1
+        if x['y3'] > 0 and 100 * x['x3'] / x['y3'] < S['sVol'] and x['rv'] >= 12000: cnt += 1
+        s3 = sc[k][i - 3][0] if i >= 3 and sc[k][i - 3] is not None else None
+        if s3 is not None and s - s3 <= -S['sDrop']: cnt += 1
+        sig[k][i] = cnt
+worst, cdiff, sdiff, n = 0, 0, 0, 0
+for k, c in enumerate(CL):
+    js = J['res'][k]; assert js['n'] == c['n']
+    for i in range(N):
+        if sc[k][i] is None: assert js['sc'][i] is None; continue
+        n += 1; worst = max(worst, abs(js['sc'][i] - sc[k][i][0]))
+        cdiff += js['col'][i] != col[k][i]; sdiff += js['sig'][i] != sig[k][i]
+print(f'client-months {n}: worst score diff {worst:.3f}, colour differences {cdiff}, signal-count differences {sdiff}')
+sys.exit(0 if worst <= 0.01 and not cdiff and not sdiff else 1)
