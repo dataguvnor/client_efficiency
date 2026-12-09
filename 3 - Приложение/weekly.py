@@ -4,10 +4,10 @@
   1. Excel: главное, зелёные, которые идут не туда, и новые сроки и лимиты по всем клиентам (сейчас в 1С → предлагаем);
   2. Word: короткие письма менеджерам — что сделать с клиентом;
   Сообщение по каждому клиенту (что не так и что сделать) — в последнем столбце Excel; отдельного текста нет (8 дек 2026).
-  В Telegram пока не отправляется — отправку решим потом.
+  3. Telegram: бот отправляет Excel со сводкой в группу менеджеров (настройка — _tg_bot.env, см. ниже).
 Срок и лимит: превысил — минус 20% превышения; зелёный без сигнала — лимит +5% каждую неделю, срок +20% запаса раз в месяц (правила — в page.html, limits()).
 Запуск: python weekly.py (только по понедельникам)  ·  python weekly.py --force (в любой день)."""
-import os, sys, json, subprocess, tempfile, datetime as dt
+import os, sys, json, subprocess, tempfile, collections, urllib.parse, datetime as dt
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -225,3 +225,45 @@ for m in sorted(by):
 wd = os.path.join(OUT, f'Письма менеджерам — {today}.docx'); wd = save(doc, wd)
 
 print('weekly report:', os.path.basename(xl), '| for 1C', len(rows), 'cards', '| greens going wrong', len(green_bad), '| cuts', len(cuts), '| letters', len(green_bad) + len(cuts))
+
+# ===== Telegram: бот отправляет Excel с короткой сводкой =====
+# Настройка — файл _tg_bot.env рядом (в git не попадает): TG_BOT_TOKEN=... и TG_CHAT_ID=... (группа менеджеров).
+# Нет файла — не отправляем. По понедельникам отправляет сам; в другой день — только с --send. --dry — показать текст, не отправляя.
+def caption():
+    ups = [x for x in R if raised(x)]
+    act = collections.Counter(x['m'] or 'без менеджера' for x in green_bad + cuts)
+    lines = [f'Профиль клиентов — понедельник, {DAY}',
+             f'Сейчас: ✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}.', '',
+             f'⚠ Зелёные, которые пошли не туда: {len(green_bad)}.',
+             f'✂ Сократить срок или лимит: {len(cuts)}.',
+             f'⬆ Можно повысить срок или лимит: {len(ups)} (лист «Сроки и лимиты»).', '',
+             'Клиенты, с которыми надо работать, по менеджерам:',
+             *[f'• {m} — {n}' for m, n in act.most_common()], '',
+             'Менеджеры, откройте Excel: на листе «Главное» найдите своих клиентов (столбец «Менеджер»). '
+             'В последнем столбце — что не так и что сделать. До пятницы ответьте, что сделано.']
+    t = '\n'.join(lines)
+    return t if len(t) <= 1024 else t[:1000].rsplit('\n', 1)[0] + '\n…'
+
+def tg_send(path, text):
+    env = os.path.join(HERE, '_tg_bot.env')
+    if not os.path.exists(env): print('telegram: no _tg_bot.env — not sent'); return
+    kv = dict(l.strip().split('=', 1) for l in open(env, encoding='utf-8-sig') if '=' in l and not l.strip().startswith('#'))
+    tok, chat = kv.get('TG_BOT_TOKEN', '').strip(), kv.get('TG_CHAT_ID', '').strip()
+    if not tok or not chat: print('telegram: TG_BOT_TOKEN / TG_CHAT_ID empty — not sent'); return
+    import urllib.request, uuid
+    b = uuid.uuid4().hex; name = os.path.basename(path)
+    def part(k, v): return f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode('utf-8')
+    body = part('chat_id', chat) + part('caption', text) + \
+        f'--{b}\r\nContent-Disposition: form-data; name="document"; filename*=UTF-8\'\'{urllib.parse.quote(name)}\r\n' \
+        f'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n'.encode('utf-8') + \
+        open(path, 'rb').read() + f'\r\n--{b}--\r\n'.encode('utf-8')
+    req = urllib.request.Request(f'https://api.telegram.org/bot{tok}/sendDocument', data=body,
+                                 headers={'Content-Type': f'multipart/form-data; boundary={b}'})
+    try:
+        r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+        print('telegram: sent' if r.get('ok') else f'telegram: error {r}')
+    except Exception as e:
+        print('telegram: error', str(e).replace(tok, '***')); sys.exit(1)
+
+if '--dry' in sys.argv: print(caption())
+elif today.weekday() == 0 or '--send' in sys.argv: tg_send(xl, caption())

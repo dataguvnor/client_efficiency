@@ -15,6 +15,8 @@ SECRET = os.path.join(APP, '_1c_secret.env')
 ZIPNAME = 'Профиль клиентов — данные для сервера.zip'
 TASK = 'SamPlast client profile refresh'
 PY = sys.executable
+try: sys.stdout.reconfigure(encoding='utf-8')
+except Exception: pass
 args = sys.argv[1:]
 
 
@@ -82,7 +84,14 @@ print(out.splitlines()[-1] if out else '')
 if code: stop('понедельничный отчёт не собрался:\n' + out[-1500:])
 print('OK  папка «Понедельник»')
 
-step('8. Ежедневный запуск в 06:00')
+step('8. Telegram-бот (по понедельникам отправляет Excel в группу менеджеров)')
+TG = os.path.join(APP, '_tg_bot.env')
+tg = os.path.exists(TG) and all(any(l.strip().startswith(k + '=') and l.strip() != k + '=' for l in open(TG, encoding='utf-8-sig'))
+                                 for k in ('TG_BOT_TOKEN', 'TG_CHAT_ID'))
+print('OK  бот настроен' if tg else 'Не настроен (необязательно): скопируйте «3 - Приложение/_tg_bot.env.example» в «_tg_bot.env» и впишите токен бота и id группы. '
+      'Проверить отправку: в «3 - Приложение» выполнить python weekly.py --force --send')
+
+step('9. Ежедневный запуск в 06:00')
 if '--schedule' not in args:
     print('Пропущено. Чтобы поставить: python setup.py --schedule')
 elif os.name == 'nt':
