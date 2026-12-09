@@ -2,14 +2,15 @@
 """Ежедневное обновление «Профиля клиентов».
 1. pull_1c.py — читает 1С через OData (только чтение) в data\\live.
 2. score.py   — готовит данные по клиентам и собирает страницу «Профиль клиентов.html».
-3. weekly.py  — по понедельникам: Excel со сроками и лимитами, письма менеджерам (Word) — в папку «Понедельник»; бот отправляет Excel в Telegram.
+3. weekly.py  — каждый день: Excel «Новые сроки и лимиты для 1С» для кнопки на странице; по понедельникам ещё письма менеджерам (Word)
+   в папку «Понедельник», и бот отправляет Excel в Telegram.
 Запускается задачей Windows «SamPlast client score refresh» каждый день в 06:00 или файлом «Обновить из 1С.bat».
 Если шаг не прошёл, старая страница остаётся как была, а причина пишется в refresh_log.txt.
 Старое приложение «Живой балл» (папки 1, 2, 4 и build_app.py) больше не обновляется."""
 import os, sys, subprocess, datetime as dt, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, 'refresh_log.txt')
-STEPS = [(HERE, 'pull_1c.py'), (HERE, 'score.py'), (HERE, 'weekly.py')]   # weekly.py пишет отчёт только по понедельникам
+STEPS = [(HERE, 'pull_1c.py'), (HERE, 'score.py'), (HERE, 'weekly.py')]   # weekly.py: Excel для кнопки — каждый день, письма и Telegram — по понедельникам
 
 def log(msg):
     line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}"
@@ -27,7 +28,7 @@ def main():
             log(f'FAILED at {script}: ' + ' | '.join(tail)[-600:])
             log('the page was NOT updated; the previous version stays')
             return 1
-        key = [l for l in (r.stdout or '').splitlines() if l.startswith(('pulled', 'reconciliation', 'scored', 'asof', 'weekly', 'not Monday'))]
+        key = [l for l in (r.stdout or '').splitlines() if l.startswith(('pulled', 'reconciliation', 'scored', 'asof', 'week proposal', '1C file', 'weekly', 'telegram'))]
         log(f'ok {script} ({time.time() - t:.0f} s) ' + ' '.join(key)[:400])
     log(f'refresh finished in {time.time() - t0:.0f} s')
     return 0

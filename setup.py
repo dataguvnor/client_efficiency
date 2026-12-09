@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, '3 - Приложение')
 SECRET = os.path.join(APP, '_1c_secret.env')
 ZIPNAME = 'Профиль клиентов — данные для сервера.zip'
-TASK = 'SamPlast client profile refresh'
+TASK = 'SamPlast client score refresh'   # то же имя, что у задания на ПК владельца: повторная установка заменяет, а не дублирует
 PY = sys.executable
 try: sys.stdout.reconfigure(encoding='utf-8')
 except Exception: pass
@@ -23,7 +23,8 @@ args = sys.argv[1:]
 def step(t): print(f'\n== {t}', flush=True)
 def stop(msg): print(f'\nСТОП: {msg}'); sys.exit(1)
 def run(cmd, **kw):
-    r = subprocess.run(cmd, cwd=APP, capture_output=True, text=True, encoding='utf-8', errors='replace', **kw)
+    r = subprocess.run(cmd, cwd=APP, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                       env=dict(os.environ, PYTHONIOENCODING='utf-8'), **kw)
     out = (r.stdout + r.stderr).strip()
     return r.returncode, out
 
@@ -31,7 +32,7 @@ def run(cmd, **kw):
 step('1. Python и Node')
 if sys.version_info < (3, 10): stop(f'нужен Python 3.10+, сейчас {platform.python_version()}')
 node = shutil.which('node')
-if not node: stop('нет Node.js 18+ (нужен для понедельничного отчёта). Установите Node и запустите снова.')
+if not node: stop('нет Node.js 18+ (нужен каждый день: по правилам страницы строится Excel для 1С). Установите Node и запустите снова.')
 print('OK  Python', platform.python_version(), '· Node', subprocess.run([node, '-v'], capture_output=True, text=True).stdout.strip())
 
 step('2. Пакеты Python')
@@ -54,7 +55,10 @@ else:
     print('OK  распаковано из', os.path.basename(z))
 
 step('4. Логин 1С')
-SECRET = os.environ.get('ONEC_ENV_FILE') or SECRET
+PTR = os.path.join(APP, '_1c_env_path.txt')
+SECRET = os.environ.get('ONEC_ENV_FILE') or (open(PTR, encoding='utf-8').read().strip() if os.path.exists(PTR) else '') or SECRET
+if os.environ.get('ONEC_ENV_FILE'):   # запоминаем путь (не пароль), чтобы ежедневный запуск тоже его видел
+    open(os.path.join(APP, '_1c_env_path.txt'), 'w', encoding='utf-8').write(os.environ['ONEC_ENV_FILE'])
 ok = all(os.environ.get('ONEC_' + k) for k in ('BASE_URL', 'USERNAME', 'PASSWORD')) or os.path.exists(SECRET) and all(
     any(l.strip().startswith(k + '=') and l.strip() != k + '=' for l in open(SECRET, encoding='utf-8-sig'))
     for k in ('BASE_URL', 'USERNAME', 'PASSWORD'))
@@ -80,8 +84,8 @@ print(last)
 if code or 'colour differences 0' not in last or 'signal-count differences 0' not in last: stop('проверка не прошла')
 print('OK')
 
-step('7. Понедельничный отчёт (пробный)')
-code, out = run([PY, 'weekly.py', '--force'], timeout=300)
+step('7. Понедельничный отчёт (пробный, в Telegram не отправляет)')
+code, out = run([PY, 'weekly.py', '--force', '--nosend'], timeout=300)
 print(out.splitlines()[-1] if out else '')
 if code: stop('понедельничный отчёт не собрался:\n' + out[-1500:])
 print('OK  папка «Понедельник»')
@@ -91,19 +95,23 @@ TG = os.path.join(APP, '_tg_bot.env')
 tg = os.path.exists(TG) and all(any(l.strip().startswith(k + '=') and l.strip() != k + '=' for l in open(TG, encoding='utf-8-sig'))
                                  for k in ('TG_BOT_TOKEN', 'TG_CHAT_ID'))
 print('OK  бот настроен' if tg else 'Не настроен (необязательно): скопируйте «3 - Приложение/_tg_bot.env.example» в «_tg_bot.env» и впишите токен бота и id группы. '
-      'Проверить отправку: в «3 - Приложение» выполнить python weekly.py --force --send')
+      'Проверить отправку: в «3 - Приложение» выполнить python weekly.py --send')
 
 step('9. Ежедневный запуск в 06:00')
 if '--schedule' not in args:
     print('Пропущено. Чтобы поставить: python setup.py --schedule')
 elif os.name == 'nt':
-    tr = f'"{PY}" "{os.path.join(APP, "refresh.py")}"'
-    r = subprocess.run(['schtasks', '/Create', '/F', '/TN', TASK, '/SC', 'DAILY', '/ST', '06:00', '/TR', tr], capture_output=True, text=True)
+    q = lambda x: "'" + x.replace("'", "''") + "'"
+    ps = (f"$a = New-ScheduledTaskAction -Execute {q(PY)} -Argument {q('refresh.py')} -WorkingDirectory {q(APP)}; "
+          "$t = New-ScheduledTaskTrigger -Daily -At 06:00; "
+          "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1); "
+          f"Register-ScheduledTask -TaskName {q(TASK)} -Action $a -Trigger $t -Settings $s -Force | Out-Null")
+    r = subprocess.run(['powershell', '-NoProfile', '-Command', ps], capture_output=True, text=True, encoding='utf-8', errors='replace')
     if r.returncode: stop('не удалось создать задание Windows: ' + (r.stdout + r.stderr))
-    print('OK  задание Windows «%s», каждый день 06:00' % TASK)
+    print('OK  задание Windows «%s», каждый день 06:00 (если ПК был выключен — при включении)' % TASK)
 else:
-    envf = f'ONEC_ENV_FILE="{os.environ["ONEC_ENV_FILE"]}" ' if os.environ.get('ONEC_ENV_FILE') else ''
-    line = f'0 6 * * * cd "{APP}" && {envf}"{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
+    nd = os.path.dirname(node)   # cron не знает PATH пользователя — кладём туда папку Node
+    line = f'0 6 * * * cd "{APP}" && PATH="{nd}:/usr/local/bin:/usr/bin:/bin" "{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
     cur = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
     if TASK in cur: print('OK  уже стоит в crontab')
     else:

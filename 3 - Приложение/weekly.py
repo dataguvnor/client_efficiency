@@ -23,7 +23,7 @@ from docx.enum.text import WD_BREAK
 HERE = os.path.dirname(os.path.abspath(__file__)); SC = os.path.dirname(HERE)
 PAGE = os.path.join(SC, 'Профиль клиентов.html'); OUT = os.path.join(SC, 'Понедельник')
 today = dt.date.today()
-WEEKLY = today.weekday() == 0 or '--force' in sys.argv   # в другие дни — только файл сроков и лимитов для кнопки на странице
+WEEKLY = today.weekday() == 0 or any(a in sys.argv for a in ('--force', '--send', '--dry'))   # в другие дни — только файл сроков и лимитов для кнопки на странице
 os.makedirs(OUT, exist_ok=True)
 def save(obj, path):
     """Файл открыт в Excel/Word — сохраняем рядом с номером (2), (3)…"""
@@ -60,13 +60,19 @@ if not os.path.exists(WK):
     print('week proposal saved:', os.path.basename(WK), len(snap), 'cards')
 embed('WEEKP', json.dumps(json.load(open(WK, encoding='utf-8')), ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/'))
 E = export(); R = E['rows']; H = E['H']
+_snap = json.load(open(WK, encoding='utf-8'))
+_new = {x['mc']: {k: x['lim'][k] for k in ('T', 'cur', 'nT', 'nL', 'tw', 'lw')}
+        for x in R if x['mc'] and x['lim'] and not x['lim']['nt'] and x['mc'] not in _snap}
+if _new:   # клиент, которого не было в понедельник (новый или сменилась главная карточка), — фиксируем с первого дня, где он появился
+    _snap.update(_new); json.dump(_snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
+    embed('WEEKP', json.dumps(_snap, ensure_ascii=False, separators=(',', ':')).replace('</', '<' + chr(92) + '/'))
+    print('week proposal: added', len(_new), 'cards'); E = export(); R = E['rows']
 RUG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
 DAY = f'{today.day} {RUG[today.month - 1]} {today.year}'
 COLW = ['красный', 'жёлтый', 'зелёный']; GL = ['✕', '!', '✓']
 usd = lambda x: '—' if x is None else ('−$' if x < 0 else '$') + f'{abs(round(x)):,}'.replace(',', ' ')
 cap = lambda s: s[:1].upper() + s[1:] if s else s
 dot = lambda s: s if s.endswith('.') else s + '.'
-msg = lambda x: (dot(cap('; '.join(x['why']))) + ' ' if x['why'] else '') + 'Что сделать: ' + dot(x['todo'])   # сообщение по клиенту — последний столбец
 
 def term_now(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] else 'не задан' if not l['T'] else l['T']
 def lim_now(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] else l['cur'] if l['cur'] else 'не задан'
@@ -191,10 +197,10 @@ print('weekly report:', os.path.basename(xl), '| cards', nL_rows, '| greens goin
 def caption():
     ups = [x for x in R if raised(x)]
     act = collections.Counter(x['m'] or 'без менеджера' for x in green_bad + cuts)
-    lines = [f'Профиль клиентов — понедельник, {DAY}',
+    lines = [f'Профиль клиентов — неделя с {MON.day} {RUG[MON.month - 1]} {MON.year}',
              f'Сейчас: ✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}.', '',
              f'⚠ Зелёные, которые пошли не туда: {len(green_bad)}.',
-             f'✂ Сократить срок или лимит: {len(cuts)}.',
+             f'✂ Сократить срок или лимит: {sum(bool(cut(x)) for x in R)}.',
              f'⬆ Можно повысить срок или лимит: {len(ups)}.', '',
              'Клиенты, с которыми надо работать, по менеджерам:',
              *[f'• {m} — {n}' for m, n in act.most_common()], '',
@@ -210,19 +216,24 @@ def tg_send(path, text):
     tok, chat = kv.get('TG_BOT_TOKEN', '').strip(), kv.get('TG_CHAT_ID', '').strip()
     if not tok or not chat: print('telegram: TG_BOT_TOKEN / TG_CHAT_ID empty — not sent'); return
     import urllib.request, uuid
-    b = uuid.uuid4().hex; name = os.path.basename(path)
+    b = uuid.uuid4().hex; name = os.path.basename(path); ascii_name = f'Novye_sroki_i_limity_1C_{MON}.xlsx'
     def part(k, v): return f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode('utf-8')
     body = part('chat_id', chat) + part('caption', text) + \
-        f'--{b}\r\nContent-Disposition: form-data; name="document"; filename*=UTF-8\'\'{urllib.parse.quote(name)}\r\n' \
+        f'--{b}\r\nContent-Disposition: form-data; name="document"; filename="{ascii_name}"; filename*=UTF-8\'\'{urllib.parse.quote(name)}\r\n' \
         f'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n'.encode('utf-8') + \
         open(path, 'rb').read() + f'\r\n--{b}--\r\n'.encode('utf-8')
     req = urllib.request.Request(f'https://api.telegram.org/bot{tok}/sendDocument', data=body,
                                  headers={'Content-Type': f'multipart/form-data; boundary={b}'})
     try:
         r = json.loads(urllib.request.urlopen(req, timeout=60).read())
-        print('telegram: sent' if r.get('ok') else f'telegram: error {r}')
-    except Exception as e:
-        print('telegram: error', str(e).replace(tok, '***')); sys.exit(1)
+        if r.get('ok'):
+            open(SENT, 'w').write(dt.datetime.now().isoformat(timespec='seconds')); print('telegram: sent')
+        else: print(f'telegram: error {r}')
+    except Exception as e:   # не отправилось — страница и файлы уже собраны, обновление не роняем
+        print('telegram: error', str(e).replace(tok, '***'))
 
+# Один раз за неделю: отметка data/live/weeks/<понедельник>.sent — повторный запуск в понедельник второй раз не шлёт.
+# --send — отправить всё равно (проверка); --nosend — не отправлять (так запускает setup.py).
+SENT = os.path.join(WKDIR, f'{MON}.sent')
 if '--dry' in sys.argv: print(caption())
-elif today.weekday() == 0 or '--send' in sys.argv: tg_send(xl, caption())
+elif '--send' in sys.argv or (today.weekday() == 0 and '--nosend' not in sys.argv and not os.path.exists(SENT)): tg_send(xl, caption())
