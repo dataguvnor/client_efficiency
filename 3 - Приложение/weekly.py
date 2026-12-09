@@ -89,10 +89,14 @@ def l_change(l):
     d = l['nL'] - l['cur']
     return 'без изменений' if not d else f'↓ ниже на {usd(-d)}' if d < 0 else f'↑ выше на {usd(d)}'
 def tone(t): return DOWN if t.startswith('↓') or 'долг уже больше' in t else UP if t.startswith('↑') else SAME if t in ('без изменений', 'не проверяем', 'не считаем') or t.startswith('предоплата') else None
-GROUPS = ['⚠ Зелёный, пошёл не туда', '✂ Урезать', '⬆ Повысить', '• Без изменений']
-GFILL = [PatternFill('solid', fgColor=h) for h in ('FEF3C7', 'FDE2E1', 'DCFCE7', 'FFFFFF')]
-GINK = ['92400E', 'B42318', '15803D', MUTE]
-def group(x): return 0 if x['col'] == 2 and x['sig'] else 1 if cut(x) else 2 if raised(x) else 3
+# Группы — как на странице «Сегодня»: 1 зелёные, пошли не туда; 2 жёлтые и красные; 3 зелёные растут; 4 зелёные ровные
+GROUPS = ['⚠ Зелёный, пошёл не туда', '! Вывести в зелёный', '⬆ Растёт: помочь расти', '= Ровный: держать', '✕ Кандидат на прекращение']
+GFILL = [PatternFill('solid', fgColor=h) for h in ('FEF3C7', 'FDE2E1', 'DCFCE7', 'F0FDF4', 'FDE2E1')]
+GINK = ['92400E', 'B42318', '15803D', '15803D', 'B42318']
+def group(x):
+    if x['col'] == 2: return 0 if x['sig'] else 2 if x['adv'] == 'grow' else 3
+    return 4 if x['adv'] == 'stop' else 1
+GORDER = {0: 0, 4: 1, 1: 2, 2: 3, 3: 4}
 
 def limits_wb():
     wb = Workbook(); ws = wb.active; ws.title = 'Сроки и лимиты'; ws.sheet_view.showGridLines = False; ws.sheet_view.zoomScale = 90
@@ -101,13 +105,15 @@ def limits_wb():
     widths = [34, 20, 27, 15, 10, 12, 20, 13, 14, 22, 21, 70, 52, 12, 30, 20]
     last = get_column_letter(len(head))
     for k, w in enumerate(widths, 1): ws.column_dimensions[get_column_letter(k)].width = w
-    rows = sorted(R, key=lambda x: (group(x), x['m'] or 'я', -x['lim']['D'] if x['lim'] else 0))
+    rows = sorted(R, key=lambda x: (GORDER[group(x)], x['m'] or 'я', -x['lim']['D'] if x['lim'] else 0))
     gc = collections.Counter(group(x) for x in rows)
     ws['A1'] = 'Профиль клиентов — сроки оплаты и лимиты долга'; ws['A1'].font = Font(size=18, bold=True, color=INK)
     ws['A2'] = (f'Неделя с понедельника, {WEEK}' + (' — неделя сроков' if E['tday'] else '') + f' · данные 1С на {E["asof"][:10].split("-")[2]}.{E["asof"][5:7]}.{E["asof"][:4]} {E["asof"][11:16]} · '
                 f'✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}')
     ws['A2'].font = Font(size=11, color=MUTE)
-    ws['A3'] = '   '.join(f'{GROUPS[g]}: {gc.get(g, 0)}' for g in range(4)); ws['A3'].font = Font(size=11, bold=True, color=INK)
+    ws['A3'] = ('   '.join(f'{GROUPS[g]}: {gc.get(g, 0)}' for g in (0, 4, 1, 2, 3) if gc.get(g))
+                + f'   ·   ✂ урезаем срок или лимит: {sum(cut(x) for x in R)}   ⬆ повышаем: {sum(bool(raised(x)) for x in R)}')
+    ws['A3'].font = Font(size=11, bold=True, color=INK)
     H0 = 4
     for k, h in enumerate(head, 1):
         c = ws.cell(H0, k, h); c.font = Font(bold=True, color=INK if k <= 13 else MUTE); c.fill = HEADF; c.border = HEADB
@@ -143,8 +149,10 @@ def limits_wb():
     notes = [
         ('Цвет и балл', 'Балл 0–100 из пяти частей: платит быстро 35, прибыль 30, растёт 20, покупает регулярно 10, возвращает тару 5 (нет тары — оплата 40). '
                         'Зелёный от 70, красный ниже 50. Всегда красный: долг старше 180 дней больше $1 000, просрочен срок из 1С, долг больше лимита из 1С.'),
-        ('Что с клиентом', '⚠ Зелёный, пошёл не туда — платит медленнее обычного, покупает меньше половины от прошлого года или балл упал на 10+ за 3 мес. '
-                           '✂ Урезать — опаздывает или превысил лимит. ⬆ Повысить — зелёный без сигнала, в сроке и в лимите.'),
+        ('Что с клиентом', 'Как на странице «Сегодня». ⚠ Зелёный, пошёл не туда — платит медленнее обычного, покупает меньше половины от прошлого года или балл упал на 10+ за 3 мес. '
+                           '✕ Кандидат на прекращение — красный полгода и дольше, без прибыли или с застрявшими деньгами. ! Вывести в зелёный — остальные жёлтые и красные. '
+                           '⬆ Растёт — зелёный, платит до 30 дней и за 6 мес. купил на 10%+ больше, чем год назад. = Ровный — остальные зелёные. '
+                           'Урезать или повысить срок и лимит — видно по стрелкам в столбцах «Срок/Лимит: что меняем».'),
         ('Срок в 1С', 'Из карточки клиента (правило группы главнее). Галочку «Не проверять лимит» не учитываем. Coca-Cola, PET AGRO, PUREMILKY — срок не проверяем. '
                       'Опаздывает — самая старая неоплаченная отгрузка (FIFO, без тары) ждёт дольше срока хотя бы на день. Срок не задан — считаем от 30 дней.'),
         ('Новый срок', f'Опаздывает — минус {E["cut"]}% лишних дней (срок 30, ждёт 40 → 28). Хороший зелёный — раз в {E["tMonths"]} мес., в первый понедельник месяца, '
