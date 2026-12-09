@@ -104,23 +104,11 @@ def limits_wb():
     rows = sorted(R, key=lambda x: (group(x), x['m'] or 'я', -x['lim']['D'] if x['lim'] else 0))
     gc = collections.Counter(group(x) for x in rows)
     ws['A1'] = 'Профиль клиентов — сроки оплаты и лимиты долга'; ws['A1'].font = Font(size=18, bold=True, color=INK)
-    ws['A2'] = (f'{DAY} · данные 1С на {E["asof"][:10].split("-")[2]}.{E["asof"][5:7]}.{E["asof"][:4]} {E["asof"][11:16]} · '
+    ws['A2'] = (f'Неделя с понедельника, {WEEK}' + (' — неделя сроков' if E['tday'] else '') + f' · данные 1С на {E["asof"][:10].split("-")[2]}.{E["asof"][5:7]}.{E["asof"][:4]} {E["asof"][11:16]} · '
                 f'✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}')
     ws['A2'].font = Font(size=11, color=MUTE)
-    tiles = [(f'{GROUPS[g]}: {gc.get(g, 0)}', g) for g in range(4)]
-    for k, (t, g) in enumerate(tiles):
-        c0 = 1 + k * 3; ws.merge_cells(start_row=4, start_column=c0, end_row=4, end_column=c0 + 2)
-        c = ws.cell(4, c0, t); c.font = Font(size=13, bold=True, color=GINK[g]); c.fill = GFILL[g] if g < 3 else HEADF
-        c.alignment = Alignment(horizontal='center', vertical='center')
-        for cc in range(c0, c0 + 3): ws.cell(4, cc).fill = GFILL[g] if g < 3 else HEADF
-    ws.row_dimensions[4].height = 30
-    ws['A5'] = ('Как читать: слева — сейчас в карточке 1С, справа — что предлагаем. «не задан» — в 1С стоит 0. Найдите своих клиентов фильтром по столбцу «Менеджер». '
-                f'Правило: опаздывает — срок минус {E["cut"]}% лишних дней; превысил лимит или опаздывает — лимит минус {E["cutL"]}% в неделю; '
-                f'хороший зелёный — лимит плюс {E["raiseL"]}% в неделю, срок плюс {E["raiseT"]}% неиспользованных дней раз в месяц '
-                + ('(эта неделя — неделя сроков).' if E['tday'] else f'(следующий раз {E["tnext"]}).')
-                + ' Новые числа начнут действовать, когда их внесут в 1С.')
-    ws.merge_cells(f'A5:{get_column_letter(12)}5'); ws['A5'].alignment = TOP; ws['A5'].font = Font(size=10, color=MUTE); ws.row_dimensions[5].height = 44
-    H0 = 7
+    ws['A3'] = '   '.join(f'{GROUPS[g]}: {gc.get(g, 0)}' for g in range(4)); ws['A3'].font = Font(size=11, bold=True, color=INK)
+    H0 = 4
     for k, h in enumerate(head, 1):
         c = ws.cell(H0, k, h); c.font = Font(bold=True, color=INK if k <= 13 else MUTE); c.fill = HEADF; c.border = HEADB
         c.alignment = CEN if k in (4, 5, 6, 8, 9, 11, 14) else Alignment(vertical='center', wrap_text=True)
@@ -176,7 +164,9 @@ def limits_wb():
     w3.column_dimensions['A'].width = 20; w3.column_dimensions['B'].width = 130
     return wb, len(rows)
 
-LNAME = f'Профиль клиентов — сроки и лимиты {today}.xlsx'
+MON = today - dt.timedelta(days=today.weekday())   # предложения — на неделю с понедельника
+WEEK = f'{MON.day} {RUG[MON.month - 1]} {MON.year}'
+LNAME = f'Профиль клиентов — сроки и лимиты {MON}.xlsx'
 wbL, nL_rows = limits_wb()
 import io, base64, re as _re
 buf = io.BytesIO(); wbL.save(buf)
