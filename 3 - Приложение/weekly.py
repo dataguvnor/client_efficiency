@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """Сроки и лимиты + понедельничный отчёт «Профиля клиентов».
 Берёт готовую страницу «Профиль клиентов.html», запускает её правила в Node (export_week.js).
-Каждый день: Excel «Профиль клиентов — сроки и лимиты DATE.xlsx» (все клиенты: срок и лимит в 1С → новые, что не так и что сделать)
-  встраивается в страницу — кнопка «Скачать Excel: сроки и лимиты».
+Каждый день: Excel «Новые сроки и лимиты для 1С — <понедельник>.xlsx» (главная карточка 1С: срок и лимит сейчас → новые, почему)
+  встраивается в страницу — кнопка «⬇ Excel для 1С: новые сроки и лимиты».
+  Предложение считается раз в неделю (первый запуск недели) и хранится в data/live/weeks/<понедельник>.json;
+  что уже внесли в 1С на этой неделе — помечено «✓ внесено», повторно не урезается.
 По понедельникам (или --force) ещё и в папку «Понедельник»:
   1. этот же Excel;
   2. Word: короткие письма менеджерам — что сделать с клиентом;
@@ -31,10 +33,33 @@ def save(obj, path):
         try: obj.save(p); return p
         except PermissionError: continue
     raise PermissionError(path)
-tmp = os.path.join(tempfile.gettempdir(), 'svetofor_week.json')
-r = subprocess.run(['node', os.path.join(HERE, 'export_week.js'), PAGE, tmp], capture_output=True, text=True, encoding='utf-8')
-if r.returncode: sys.exit('node failed: ' + r.stderr[-800:])
-E = json.load(open(tmp, encoding='utf-8')); R = E['rows']; H = E['H']
+import re as _re
+def embed(name, value):
+    """Вписывает в страницу const NAME = значение; (LIMX — Excel для кнопки, WEEKP — предложение недели)."""
+    html = open(PAGE, encoding='utf-8').read()
+    html, k = _re.subn(r'const ' + name + r' = [^\n]*?;(?=[ \t]*//)', lambda m: f'const {name} = {value};', html, count=1)
+    if not k: sys.exit(f'page has no const {name}')
+    tmpp = PAGE + '.tmp'; open(tmpp, 'w', encoding='utf-8').write(html); os.replace(tmpp, PAGE)
+def export():
+    tmp = os.path.join(tempfile.gettempdir(), 'svetofor_week.json')
+    r = subprocess.run(['node', os.path.join(HERE, 'export_week.js'), PAGE, tmp], capture_output=True, text=True, encoding='utf-8')
+    if r.returncode: sys.exit('node failed: ' + r.stderr[-800:])
+    return json.load(open(tmp, encoding='utf-8'))
+
+# Предложение недели. Считаем один раз — при первом запуске недели (обычно понедельник, 06:00) от того, что тогда стояло в 1С,
+# и держим до следующего понедельника. Если за неделю новые срок или лимит внесли в 1С — страница видит это и не урезает снова.
+MON = today - dt.timedelta(days=today.weekday())
+WKDIR = os.path.join(SC, 'data', 'live', 'weeks'); os.makedirs(WKDIR, exist_ok=True)
+WK = os.path.join(WKDIR, f'{MON}.json')
+embed('WEEKP', 'null')
+if not os.path.exists(WK):
+    E0 = export()
+    snap = {x['mc']: {k: x['lim'][k] for k in ('T', 'cur', 'nT', 'nL', 'tw', 'lw')}
+            for x in E0['rows'] if x['mc'] and x['lim'] and not x['lim']['nt']}
+    json.dump(snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
+    print('week proposal saved:', os.path.basename(WK), len(snap), 'cards')
+embed('WEEKP', json.dumps(json.load(open(WK, encoding='utf-8')), ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/'))
+E = export(); R = E['rows']; H = E['H']
 RUG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
 DAY = f'{today.day} {RUG[today.month - 1]} {today.year}'
 COLW = ['красный', 'жёлтый', 'зелёный']; GL = ['✕', '!', '✓']
@@ -62,128 +87,69 @@ green_bad = sorted([x for x in R if x['col'] == 2 and x['sig']], key=lambda x: (
 cuts = sorted([x for x in R if cut(x) and not (x['col'] == 2 and x['sig'])], key=lambda x: -x['lim']['D'])
 cnt = [sum(x['col'] == c for x in R) for c in range(3)]
 
-# ---------------- Excel: сроки и лимиты по всем клиентам (кнопка на странице и файл для группы) ----------------
-# Один файл: сейчас в 1С → предлагаем, что не так и что сделать. Строится каждый день (встраивается в страницу),
-# по понедельникам кладётся в «Понедельник» и уходит в Telegram.
-INK = '1F2937'; MUTE = '6B7280'; LINE = 'E5E7EB'
-FILL = {c: PatternFill('solid', fgColor=h) for c, h in enumerate(['FDE2E1', 'FEF3C7', 'DCFCE7'])}
-INKC = ['B42318', '92400E', '15803D']
-HEADF = PatternFill('solid', fgColor='F3F4F6'); WHITE = PatternFill('solid', fgColor='FFFFFF')
-DOWN = Font(color='B42318', bold=True); UP = Font(color='15803D', bold=True); SAME = Font(color=MUTE)
-hair = Side(style='thin', color=LINE); ROWB = Border(bottom=hair); HEADB = Border(bottom=Side(style='medium', color='9CA3AF'))
-TOP = Alignment(vertical='top', wrap_text=True); CEN = Alignment(horizontal='center', vertical='top', wrap_text=True)
-RGT = Alignment(horizontal='right', vertical='top')
+# ---------------- Excel «Новые сроки и лимиты для 1С» (кнопка на странице и файл для группы) ----------------
+# Одна строка — главная карточка 1С. Строится каждый день от предложения недели; уже внесённое в 1С помечено «✓ внесено».
+F = {c: PatternFill('solid', fgColor=h) for c, h in enumerate(['F8D3D0', 'FCEBB6', 'D5EDD8'])}
+HEAD = PatternFill('solid', fgColor='1F3A5F'); BAND = PatternFill('solid', fgColor='F3F5F8')
+DOWN = Font(color='B42318', bold=True); UP = Font(color='1A7F37', bold=True); DONE = Font(color='1A7F37')
+thin = Side(style='thin', color='D0D5DD'); BOX = Border(top=thin, bottom=thin, left=thin, right=thin)
+WRAP = Alignment(wrap_text=True, vertical='top'); MID = Alignment(horizontal='center', vertical='top', wrap_text=True)
 
 def t_change(l):
-    if l['nt']: return 'не проверяем'
+    if l['tDone']: return '✓ внесено'
     if l['pre']: return 'предоплата — оставляем'
-    if not l['T']: return f"внести {l['nT']} дн." if l['nT'] else '↓ только предоплата'
+    if not l['T']: return f"внести {l['nT']} дн." if l['nT'] else 'только предоплата'
     d = l['nT'] - l['T']
-    return 'без изменений' if not d else (f'↓ короче на {-d} дн.' if l['nT'] else '↓ только предоплата') if d < 0 else f'↑ длиннее на {d} дн.'
+    return 'без изменений' if not d else (f'короче на {-d} дн.' if l['nT'] else 'только предоплата') if d < 0 else f'длиннее на {d} дн.'
 def l_change(l):
-    if l['nt']: return 'не проверяем'
+    if l['lDone']: return '✓ внесено'
     if l['pre']: return 'предоплата — оставляем'
     if l['nL'] is None: return 'не считаем'
-    if l['nL'] == 1: return '↓ только предоплата'
+    if l['nL'] == 1: return 'только предоплата'
     if not l['cur']: return f"внести {usd(l['nL'])}" + (' — долг уже больше' if l['D'] > l['nL'] else '')
     d = l['nL'] - l['cur']
-    return 'без изменений' if not d else f'↓ ниже на {usd(-d)}' if d < 0 else f'↑ выше на {usd(d)}'
-def tone(t): return DOWN if t.startswith('↓') or 'долг уже больше' in t else UP if t.startswith('↑') else SAME if t in ('без изменений', 'не проверяем', 'не считаем') or t.startswith('предоплата') else None
-# Группы — как на странице «Сегодня»: 1 зелёные, пошли не туда; 2 жёлтые и красные; 3 зелёные растут; 4 зелёные ровные
-GROUPS = ['⚠ Зелёный, пошёл не туда', '! Вывести в зелёный', '⬆ Растёт: помочь расти', '= Ровный: держать', '✕ Кандидат на прекращение']
-GFILL = [PatternFill('solid', fgColor=h) for h in ('FEF3C7', 'FDE2E1', 'DCFCE7', 'F0FDF4', 'FDE2E1')]
-GINK = ['92400E', 'B42318', '15803D', '15803D', 'B42318']
-def group(x):
-    if x['col'] == 2: return 0 if x['sig'] else 2 if x['adv'] == 'grow' else 3
-    return 4 if x['adv'] == 'stop' else 1
-GORDER = {0: 0, 4: 1, 1: 2, 2: 3, 3: 4}
+    return 'без изменений' if not d else f'ниже на {usd(-d)}' if d < 0 else f'выше на {usd(d)}'
+def tone(t): return DONE if t.startswith('✓') else DOWN if t.startswith(('короче', 'ниже', 'только')) or 'долг уже больше' in t else UP if t.startswith(('длиннее', 'выше')) else None
 
 def limits_wb():
-    wb = Workbook(); ws = wb.active; ws.title = 'Сроки и лимиты'; ws.sheet_view.showGridLines = False; ws.sheet_view.zoomScale = 90
-    head = ['Клиент', 'Менеджер', 'Что с клиентом', 'Цвет и балл', 'Срок в 1С, дн.', 'Новый срок, дн.', 'Срок: что меняем',
-            'Лимит в 1С', 'Новый лимит', 'Лимит: что меняем', 'Долг сегодня', 'Что не так и что сделать', 'Как посчитали', 'Код карточки 1С', 'Карточка 1С', 'Группа 1С (срок и лимит на группе)']
-    widths = [34, 20, 27, 15, 10, 12, 20, 13, 14, 22, 21, 70, 52, 12, 30, 20]
-    last = get_column_letter(len(head))
-    for k, w in enumerate(widths, 1): ws.column_dimensions[get_column_letter(k)].width = w
-    rows = sorted(R, key=lambda x: (GORDER[group(x)], x['m'] or 'я', -x['lim']['D'] if x['lim'] else 0))
-    gc = collections.Counter(group(x) for x in rows)
-    ws['A1'] = 'Профиль клиентов — сроки оплаты и лимиты долга'; ws['A1'].font = Font(size=18, bold=True, color=INK)
-    ws['A2'] = (f'Неделя с понедельника, {WEEK}' + (' — неделя сроков' if E['tday'] else '') + f' · данные 1С на {E["asof"][:10].split("-")[2]}.{E["asof"][5:7]}.{E["asof"][:4]} {E["asof"][11:16]} · '
-                f'✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}')
-    ws['A2'].font = Font(size=11, color=MUTE)
-    ws['A3'] = ('   '.join(f'{GROUPS[g]}: {gc.get(g, 0)}' for g in (0, 4, 1, 2, 3) if gc.get(g))
-                + f'   ·   ✂ урезаем срок или лимит: {sum(cut(x) for x in R)}   ⬆ повышаем: {sum(bool(raised(x)) for x in R)}')
-    ws['A3'].font = Font(size=11, bold=True, color=INK)
-    H0 = 4
-    for k, h in enumerate(head, 1):
-        c = ws.cell(H0, k, h); c.font = Font(bold=True, color=INK if k <= 13 else MUTE); c.fill = HEADF; c.border = HEADB
-        c.alignment = CEN if k in (4, 5, 6, 8, 9, 11, 14) else Alignment(vertical='center', wrap_text=True)
-    ws.row_dimensions[H0].height = 34
-    for n, x in enumerate(rows):
-        r = H0 + 1 + n; l = x['lim']; g = group(x)
-        tN = 'предоплата' if l['pre'] else '—' if l['nt'] else l['nT']
-        lN = 'предоплата' if l['pre'] or l['nL'] == 1 else '—' if l['nt'] or l['nL'] is None else l['nL']
-        tc, lc = t_change(l), l_change(l)
-        vals = [x['n'], x['m'] or '—', GROUPS[g], f"{GL[x['col']]} {COLW[x['col']]} · {x['sc']}",
-                term_now(l), tN, tc, lim_now(l), lN, lc, x['d'], msg(x), (l['tw'] + ' ' + l['lw']).strip(), x['mc'], x['mcn'], x['grp'] or '']
-        for k, v in enumerate(vals, 1):
-            c = ws.cell(r, k, v); c.border = ROWB; c.alignment = TOP
-            if k in (4, 5, 6, 14): c.alignment = CEN
-            if k in (8, 9, 11): c.alignment = Alignment(horizontal='right', vertical='top')
-            if k in (8, 9, 11) and isinstance(v, (int, float)): c.number_format = '"$"#,##0;"предоплата $"#,##0;"$0"'
-            if k >= 13: c.font = Font(size=9, color=MUTE)
-        ws.cell(r, 1).font = Font(bold=True, color=INK)
-        ws.cell(r, 3).font = Font(bold=True, color=GINK[g]); ws.cell(r, 3).fill = GFILL[g]
-        ws.cell(r, 4).fill = FILL[x['col']]; ws.cell(r, 4).font = Font(bold=True, color=INKC[x['col']])
-        for k in (6, 9): ws.cell(r, k).font = Font(bold=True, size=12, color=INK)
-        for k, t in ((7, tc), (10, lc)):
+    wb = Workbook(); w = wb.active; w.title = 'Для 1С'
+    w['A1'] = f'Новые сроки оплаты и лимиты долга — внести в карточки 1С (неделя с {MON.day} {RUG[MON.month - 1]} {MON.year})'
+    w['A1'].font = Font(size=14, bold=True, color='1F3A5F')
+    head = ['Код карточки 1С', 'Карточка 1С', 'Группа 1С (если срок/лимит на группе)', 'Менеджер', 'Цвет',
+            'Срок сейчас, дн.', 'НОВЫЙ СРОК, дн.', 'Почему такой срок', 'Срок: что меняем',
+            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем']
+    widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18]
+    for j, (h, wd) in enumerate(zip(head, widths), 1):
+        c = w.cell(2, j, h); c.fill = HEAD; c.font = Font(color='FFFFFF', bold=True); c.alignment = MID; c.border = BOX
+        w.column_dimensions[get_column_letter(j)].width = wd
+    w.row_dimensions[2].height = 32
+    sel = [x for x in R if x['lim'] and not x['lim']['nt'] and x['mc']]
+    done = lambda x: x['lim']['tDone'] or x['lim']['lDone']
+    sel.sort(key=lambda x: (0 if cut(x) else 1 if raised(x) else 2 if done(x) else 3, x['n']))
+    for n, x in enumerate(sel):
+        l = x['lim']; rr = 3 + n; tc, lc = t_change(l), l_change(l)
+        newL = 1 if l['pre'] or l['nL'] == 1 else l['nL'] if l['nL'] is not None else '—'
+        vals = [x['mc'], x['mcn'], x['grp'] or '', x['m'] or '—', f"{GL[x['col']]} {COLW[x['col']]}",
+                term_now(l), 0 if l['pre'] else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc]
+        for j, v in enumerate(vals, 1):
+            c = w.cell(rr, j, v); c.border = BOX; c.alignment = MID if j in (1, 5, 6, 7) else WRAP
+            if j in (10, 11) and isinstance(v, (int, float)): c.number_format = '"$"#,##0'
+            if n % 2: c.fill = BAND
+        w.cell(rr, 5).fill = F[x['col']]
+        for j in (7, 11): w.cell(rr, j).font = Font(bold=True, size=12)
+        if newL == 1: w.cell(rr, 11).number_format = '0" (предоплата)"'
+        for j, t in ((9, tc), (13, lc)):
             f = tone(t)
-            if f: ws.cell(r, k).font = f
-        for k in (5, 8): ws.cell(r, k).font = Font(color=MUTE)
-    end = H0 + len(rows)
-    ws.freeze_panes = ws.cell(H0 + 1, 2); ws.auto_filter.ref = f'A{H0}:{last}{end}'
-    ws.page_setup.orientation = 'landscape'; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
-    ws.sheet_properties.pageSetUpPr.fitToPage = True; ws.print_title_rows = f'{H0}:{H0}'
+            if f: w.cell(rr, j).font = f
+    w.auto_filter.ref = f'A2:M{2 + len(sel)}'; w.sheet_view.zoomScale = 90
+    return wb, len(sel)
 
-    w3 = wb.create_sheet('Как считали'); w3.sheet_view.showGridLines = False
-    notes = [
-        ('Цвет и балл', 'Балл 0–100 из пяти частей: платит быстро 35, прибыль 30, растёт 20, покупает регулярно 10, возвращает тару 5 (нет тары — оплата 40). '
-                        'Зелёный от 70, красный ниже 50. Всегда красный: долг старше 180 дней больше $1 000, просрочен срок из 1С, долг больше лимита из 1С.'),
-        ('Что с клиентом', 'Как на странице «Сегодня». ⚠ Зелёный, пошёл не туда — платит медленнее обычного, покупает меньше половины от прошлого года или балл упал на 10+ за 3 мес. '
-                           '✕ Кандидат на прекращение — красный полгода и дольше, без прибыли или с застрявшими деньгами. ! Вывести в зелёный — остальные жёлтые и красные. '
-                           '⬆ Растёт — зелёный, платит до 30 дней и за 6 мес. купил на 10%+ больше, чем год назад. = Ровный — остальные зелёные. '
-                           'Урезать или повысить срок и лимит — видно по стрелкам в столбцах «Срок/Лимит: что меняем».'),
-        ('Срок в 1С', 'Из карточки клиента (правило группы главнее). Галочку «Не проверять лимит» не учитываем. Coca-Cola, PET AGRO, PUREMILKY — срок не проверяем. '
-                      'Опаздывает — самая старая неоплаченная отгрузка (FIFO, без тары) ждёт дольше срока хотя бы на день. Срок не задан — считаем от 30 дней.'),
-        ('Новый срок', f'Опаздывает — минус {E["cut"]}% лишних дней (срок 30, ждёт 40 → 28). Хороший зелёный — раз в {E["tMonths"]} мес., в первый понедельник месяца, '
-                       f'плюс {E["raiseT"]}% неиспользованных дней (срок 30, платит за 20 дней → 32), не больше {E["maxTerm"]} дн. Новый срок 0 — только предоплата.'),
-        ('Новый лимит', f'Лимит задан в 1С: превысил или опаздывает — каждый понедельник минус {E["cutL"]}% (лимит $10 000 → $9 500, через неделю → $9 000); '
-                        f'хороший зелёный — каждый понедельник плюс {E["raiseL"]}%, не больше {E["capM"]} месячных покупок. '
-                        'Лимит в 1С не задан — средние покупки в месяц за 6 мес. × новый срок ÷ 30; платит в срок — не ниже сегодняшнего долга. '
-                        'Лимит 1 в 1С — только предоплата. Долг для лимита — без тары. Округляем: от $10 000 — до $1 000, меньше — до $100.'),
-        ('Тара', 'Ящики под возврат (карточки «Тара» в 1С). В оплате и лимите не считаются; это отдельная часть балла.'),
-        ('Откат', 'Счёт 9400 «Бонус Снабженцу» в документах продажи — вычитаем из прибыли клиента.'),
-        ('Ввод в 1С', 'Справа — код и название карточки 1С (у клиента с несколькими карточками — главная). Если срок и лимит стоят на группе — меняйте группу.'),
-    ]
-    w3['A1'] = 'Как считали'; w3['A1'].font = Font(size=16, bold=True, color=INK)
-    for n, (a, b) in enumerate(notes, 3):
-        w3.cell(n, 1, a).font = Font(bold=True, color=INK); w3.cell(n, 2, b).alignment = TOP; w3.cell(n, 1).alignment = TOP
-        for k in (1, 2): w3.cell(n, k).border = ROWB
-    w3.column_dimensions['A'].width = 20; w3.column_dimensions['B'].width = 130
-    return wb, len(rows)
-
-MON = today - dt.timedelta(days=today.weekday())   # предложения — на неделю с понедельника
-WEEK = f'{MON.day} {RUG[MON.month - 1]} {MON.year}'
-LNAME = f'Профиль клиентов — сроки и лимиты {MON}.xlsx'
+LNAME = f'Новые сроки и лимиты для 1С — {MON}.xlsx'
 wbL, nL_rows = limits_wb()
-import io, base64, re as _re
+import base64
 buf = io.BytesIO(); wbL.save(buf)
-html = open(PAGE, encoding='utf-8').read()
-blob = json.dumps({'name': LNAME, 'b64': base64.b64encode(buf.getvalue()).decode()})
-html, k = _re.subn(r'const LIMX = [^\n]*?;(?=[ \t]*//)', lambda m: f'const LIMX = {blob};', html, count=1)
-if k:
-    tmpp = PAGE + '.tmp'; open(tmpp, 'w', encoding='utf-8').write(html); os.replace(tmpp, PAGE)
-print('limits file embedded in the page:', bool(k), LNAME)
+embed('LIMX', json.dumps({'name': LNAME, 'b64': base64.b64encode(buf.getvalue()).decode()}))
+print('1C file embedded in the page:', LNAME, nL_rows, 'cards')
 if not WEEKLY: sys.exit(0)
 xl = save(wbL, os.path.join(OUT, LNAME))
 
@@ -217,7 +183,7 @@ for m in sorted(by):
         doc.add_paragraph('Прошу ответить, что сделано, до конца недели.')
 wd = os.path.join(OUT, f'Письма менеджерам — {today}.docx'); wd = save(doc, wd)
 
-print('weekly report:', os.path.basename(xl), '| clients', nL_rows, '| greens going wrong', len(green_bad), '| cuts', len(cuts), '| letters', len(green_bad) + len(cuts))
+print('weekly report:', os.path.basename(xl), '| cards', nL_rows, '| greens going wrong', len(green_bad), '| cuts', len(cuts), '| letters', len(green_bad) + len(cuts))
 
 # ===== Telegram: бот отправляет Excel с короткой сводкой =====
 # Настройка — файл _tg_bot.env рядом (в git не попадает): TG_BOT_TOKEN=... и TG_CHAT_ID=... (группа менеджеров).
@@ -233,7 +199,7 @@ def caption():
              'Клиенты, с которыми надо работать, по менеджерам:',
              *[f'• {m} — {n}' for m, n in act.most_common()], '',
              'Менеджеры, откройте Excel и найдите своих клиентов (фильтр по столбцу «Менеджер»): '
-             'срок и лимит сейчас → новые, в столбце «Что не так и что сделать» — что сделать с клиентом. До пятницы ответьте, что сделано.']
+             'срок и лимит сейчас → НОВЫЕ и почему. Согласуйте с клиентом и внесите в 1С; до пятницы ответьте, что сделано.']
     t = '\n'.join(lines)
     return t if len(t) <= 1024 else t[:1000].rsplit('\n', 1)[0] + '\n…'
 

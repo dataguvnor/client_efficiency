@@ -78,14 +78,15 @@ td .who{min-width:200px}th.n{width:130px}.wm{display:inline-block;vertical-align
   <div class="sub">Каждый клиент получает балл от 0 до 100. <span class="b g"><i>✓</i>зелёный</span> — хороший клиент,
     <span class="b y"><i>!</i>жёлтый</span> — нужно внимание, <span class="b r"><i>✕</i>красный</span> — плохо.<span id="howto"> Как считается и где поменять числа — «⚙ Правила и настройки» справа вверху.</span></div>
   <div class="sub" id="src"></div>
-</div><div class="hb" id="hb"><button id="xlBtn" title="Все клиенты: срок и лимит в 1С сейчас → новые, что не так и что сделать">⬇ Скачать Excel: сроки и лимиты</button><button id="rulesBtn">⚙ Правила и настройки</button><button id="theme" title="Светлый / тёмный фон"></button></div></header>
+</div><div class="hb" id="hb"><button id="xlBtn" title="Главные карточки 1С: срок и лимит сейчас → новые и почему. Предложение недели; уже внесённое — «✓ внесено»">⬇ Excel для 1С: новые сроки и лимиты</button><button id="rulesBtn">⚙ Правила и настройки</button><button id="theme" title="Светлый / тёмный фон"></button></div></header>
 <div class="tabs" id="tabs"><button data-t="today">Сегодня</button><button data-t="list">Все клиенты</button><button data-t="test">Проверка прогноза</button></div>
 <main id="main"></main>
 </div>
 <div id="tip"></div>
 <script>
 const DATA = /*DATA*/null;
-const LIMX = null;   // Excel «сроки и лимиты» — встраивает weekly.py каждый день
+const LIMX = null;   // Excel «Новые сроки и лимиты для 1С» — встраивает weekly.py каждый день
+const WEEKP = null;   // предложение недели (с понедельника) по главной карточке 1С — встраивает weekly.py
 // Этот файл — заготовка без данных. Страницу с данными собирает score.py: «Профиль клиентов.html» в главной папке.
 if (!DATA) {
   document.getElementById('tabs').style.display = document.getElementById('hb').style.display = 'none';
@@ -289,7 +290,18 @@ function limits(k, i = NOW) {
     if (D > ref && a > T0) { nL = Math.max(100, r100(ref - S.cut / 100 * (D - ref))); lw += ` Но долг уже ${usd(D)} и опаздывает` + (ref > nL ? ` — лимит ниже на ${usd(ref - nL)}.` : '.'); }
     else if (D > ref) { nL = up100(D); lw += ` Сейчас должен ${usd(D)}, но платит в срок — лимит не ниже долга: ${usd(nL)}.`; }
   }
-  return { T, T0, nT, tw: tw.replace(/\.\./g, '.'), cur, nL, lw: lw.replace(/\.\./g, '.'), D, U, pre, nt: !!c.nt };
+  // Предложение недели: считаем один раз (в понедельник) от того, что было в 1С. Если за неделю его уже внесли в 1С —
+  // не предлагаем урезать (или повышать) снова, до следующего понедельника.
+  let tDone = false, lDone = false;
+  const w = i === NOW && WEEKP && c.mc ? WEEKP[c.mc] : null;
+  if (w && !c.nt) {
+    tDone = w.nT !== (w.T || 0) && (T === w.nT || (w.nT === 0 && pre));
+    lDone = w.nL !== null && w.nL !== w.cur && cur === w.nL;
+    nT = w.nT; nL = w.nL;
+    tw = tDone ? `Внесено в 1С на этой неделе (было: ${w.T ? dn(w.T) : 'не задан'}).` : w.tw;
+    lw = lDone ? `Внесено в 1С на этой неделе (было: ${w.cur > 1 ? usd(w.cur) : w.cur === 1 ? 'предоплата' : 'не задан'}).` : w.lw;
+  }
+  return { T, T0, nT, tw: tw.replace(/\.\./g, '.'), cur, nL, lw: lw.replace(/\.\./g, '.'), D, U, pre, nt: !!c.nt, tDone, lDone };
 }
 // Что сказать менеджеру — коротко (письмо и понедельничный список)
 function todo(k, i = NOW) {
