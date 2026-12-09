@@ -169,6 +169,8 @@ for u in sorted(set(um.index.get_level_values(0))):
                    s3=round(S['Продажи'][i - 2:i + 1].sum()), p3=round(S['Оплаты'][i - 2:i + 1].sum()))
         for f in FIELDS: c[f].append(val[f])
     c['s6'] = round(B['Продажи'][L - 5:L + 1].sum())   # продажи за 6 мес по сегодня — для лимита в понедельничном отчёте
+    _d6 = [x for d, x in deb.get(u, []) if (ASOF.date() - d).days < 183 and x > 50]   # отгрузки по дням за 6 мес (от $50)
+    c['sd'] = len(_d6); c['so'] = min(round(float(np.median(_d6))), c['s6']) if _d6 else 0   # сколько дней с отгрузками и обычная (медиана) отгрузка
     if c['a'][-1] is not None: clients.append(c); continue
     debt_now = A['Долг'][L]
     if not sold and abs(debt_now) < 1: continue   # с 2023 ничего не покупал и ничего не должен
