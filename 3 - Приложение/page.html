@@ -78,13 +78,14 @@ td .who{min-width:200px}th.n{width:130px}.wm{display:inline-block;vertical-align
   <div class="sub">Каждый клиент получает балл от 0 до 100. <span class="b g"><i>✓</i>зелёный</span> — хороший клиент,
     <span class="b y"><i>!</i>жёлтый</span> — нужно внимание, <span class="b r"><i>✕</i>красный</span> — плохо.<span id="howto"> Как считается и где поменять числа — «⚙ Правила и настройки» справа вверху.</span></div>
   <div class="sub" id="src"></div>
-</div><div class="hb" id="hb"><button id="rulesBtn">⚙ Правила и настройки</button><button id="theme" title="Светлый / тёмный фон"></button></div></header>
+</div><div class="hb" id="hb"><button id="xlBtn" title="Все клиенты: срок и лимит в 1С сейчас → новые, что не так и что сделать">⬇ Скачать Excel: сроки и лимиты</button><button id="rulesBtn">⚙ Правила и настройки</button><button id="theme" title="Светлый / тёмный фон"></button></div></header>
 <div class="tabs" id="tabs"><button data-t="today">Сегодня</button><button data-t="list">Все клиенты</button><button data-t="test">Проверка прогноза</button></div>
 <main id="main"></main>
 </div>
 <div id="tip"></div>
 <script>
 const DATA = /*DATA*/null;
+const LIMX = null;   // Excel «сроки и лимиты» — встраивает weekly.py каждый день
 // Этот файл — заготовка без данных. Страницу с данными собирает score.py: «Профиль клиентов.html» в главной папке.
 if (!DATA) {
   document.getElementById('tabs').style.display = document.getElementById('hb').style.display = 'none';
@@ -463,7 +464,9 @@ function todayView() {
   h += section('fix', '2. Жёлтые и красные: вывести в зелёный или прекратить', (nStop ? (nStop === 1 ? 'Первый — кандидат' : `Первые ${nStop} — кандидаты`) +
     ' на прекращение: красные полгода и дольше, без прибыли или с застрявшими деньгами. Дальше — по размеру долга.' : 'По размеру долга.') +
     ' Что нужно, чтобы клиент стал зелёным, — в его карточке: нажмите на имя.', fix, cols);
-  h += section('grow', '3. Зелёные, которые идут правильно: помочь расти', 'Платят быстро и покупают больше, чем год назад. Им можно предлагать больше.', grow, cols);
+  const nOk = all.filter(k => RES[k].col[NOW] === 2).length - warn.length - grow.length;
+  h += section('grow', '3. Зелёные, которые идут правильно: помочь расти', 'Платят быстро (до 30 дней) и за 6 мес. купили на 10%+ больше, чем год назад. Им можно предлагать больше.' +
+    (nOk > 0 ? ` Остальные ${nOk} зелёных — ровные: сигнала нет, но и не растут на 10%; они на вкладке «Все клиенты».` : ''), grow, cols);
   return h;
 }
 /* ----- Все клиенты ----- */
@@ -794,6 +797,12 @@ st.page = location.hash === '#rules' ? 'rules' : 'main';
   const th = localStorage.getItem('samplast_theme') || 'light'; document.documentElement.dataset.theme = th;
   $('theme').textContent = th === 'dark' ? '☀ Светлый фон' : '☾ Тёмный фон';
   $('theme').onclick = () => { const n = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('samplast_theme', n); document.documentElement.dataset.theme = n; $('theme').textContent = n === 'dark' ? '☀ Светлый фон' : '☾ Тёмный фон'; };
+  $('xlBtn').style.display = LIMX ? '' : 'none';
+  $('xlBtn').onclick = () => {
+    const b = atob(LIMX.b64), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = LIMX.name; document.body.appendChild(a); a.click(); a.remove();
+  };
   $('rulesBtn').onclick = () => { st.fromMain = true; location.hash = 'rules'; };
 })();
 recompute(); render();
