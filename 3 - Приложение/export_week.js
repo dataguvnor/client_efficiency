@@ -13,9 +13,10 @@ E.CL.forEach((c, k) => {
   const r = E.RES[k]; if (r.col[i] === null) return;
   const v = E.V(c, i), w = E.fpick(r.col[i], E.FC[k]);
   out.push({ n: c.n, m: c.m, mc: c.mc, mcn: c.mcn, grp: c.grp, over: !!r.over[i], col: r.col[i], sc: Math.floor(r.sc[i]), col3: i >= 3 ? r.col[i - 3] : null, sc3: i >= 3 && r.sc[i - 3] !== null ? Math.floor(r.sc[i - 3]) : null,
+    mes: E.M.map((m, j) => j < i && m >= '2026-01' && r.sc[j] !== null ? [m, Math.floor(r.sc[j])] : null).filter(Boolean),   // концы месяцев 2026: балл (для баллов поведения)
     sig: r.sig[i], adv: E.ADV[k].kind, why: E.reasons(k), todo: E.todo(k), lim: E.limits(k), late: !!r.late[i], stuck: !!r.stuck[i],
     a: v.a, usual: r.usual[i], d: c.d[i], tr: v.tr, ok: v.ok, ep: Math.round(r.ep[i]), g3: E.pctOf(v.x3, v.y3), s6: c.s6,
     fc: w ? { to: w.to, p: w.p, txt: E.fsay(r.col[i], w) } : null });
 });
-fs.writeFileSync(process.argv[3], JSON.stringify({ month: E.M[i], asof: E.DATA.asof, H: E.S.H, cut: E.S.cut, cutL: E.S.cutL, raiseL: E.S.raiseL, raiseT: E.S.raiseT, tMonths: E.S.tMonths, tday: E.termDay().now, tnext: E.dayRu(E.termDay().d), maxTerm: E.S.maxTerm, capM: E.S.capM, rows: out }));
+fs.writeFileSync(process.argv[3], JSON.stringify({ month: E.M[i], asof: E.DATA.asof, H: E.S.H, cut: E.S.cut, cutL: E.S.cutL, raiseL: E.S.raiseL, raiseT: E.S.raiseT, tMonths: E.S.tMonths, ptsMin: E.S.ptsMin, ptsAdd: E.S.ptsAdd, ptsCap: E.S.ptsCap, tday: E.termDay().now, tnext: E.dayRu(E.termDay().d), maxTerm: E.S.maxTerm, capM: E.S.capM, rows: out }));
 console.log('exported', out.length);

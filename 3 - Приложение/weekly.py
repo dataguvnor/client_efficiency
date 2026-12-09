@@ -53,19 +53,57 @@ MON = today - dt.timedelta(days=today.weekday())
 WKDIR = os.path.join(SC, 'data', 'live', 'weeks'); os.makedirs(WKDIR, exist_ok=True)
 WK = os.path.join(WKDIR, f'{MON}.json')
 embed('WEEKP', 'null')
+# Баллы поведения (0–20) по главной карточке 1С: data/live/points.json. Обновляются один раз за неделю — вместе с предложением недели.
+# +5 за каждый закрытый конец месяца с баллом от 80 (не больше 20). Первый раз — по концам месяцев 2026 года.
+# Тратит их limits() на странице: 10 — «извинение» (опоздание до 10 дн. не режет срок и лимит), 20 — срок или лимит +20%.
+PTF = os.path.join(SC, 'data', 'live', 'points.json')
+PL = json.load(open(PTF, encoding='utf-8')) if os.path.exists(PTF) else None
+SNAPK = ('T', 'cur', 'nT', 'nL', 'tw', 'lw', 'P', 'spend', 'pw')
+def pts_earn(rows, E_):
+    """Начислить за закрытые концы месяцев, которых ещё нет в журнале. Возвращает журнал."""
+    pl = PL or {'me': {}, 'pts': {}, 'log': {}}
+    for x in rows:
+        mc = x['mc']
+        if not mc: continue
+        done = pl['me'].get(mc)
+        p = pl['pts'].get(mc, 0)
+        for m, sc in x['mes']:
+            if done and m <= done: continue
+            if sc >= E_['ptsMin'] and p < E_['ptsCap']:
+                add = min(E_['ptsAdd'], E_['ptsCap'] - p); p += add
+                pl['log'].setdefault(mc, []).append([m, add, f'конец месяца: балл {sc}'])
+            done = max(done or m, m)
+        pl['pts'][mc] = p
+        if done: pl['me'][mc] = done
+    return pl
+def pts_spend(pl, snap_rows):
+    for mc, s in snap_rows.items():
+        if s.get('spend'):
+            pl['pts'][mc] = max(0, pl['pts'].get(mc, 0) - s['spend'])
+            pl['log'].setdefault(mc, []).append([str(MON), -s['spend'], ' '.join(s.get('pw') or [])])
+    tmpf = PTF + '.tmp'; json.dump(pl, open(tmpf, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmpf, PTF)
 if not os.path.exists(WK):
     E0 = export()
-    snap = {x['mc']: {k: x['lim'][k] for k in ('T', 'cur', 'nT', 'nL', 'tw', 'lw')}
+    PL = pts_earn(E0['rows'], E0)
+    embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
+    E0 = export()
+    snap = {x['mc']: {k: x['lim'][k] for k in SNAPK}
             for x in E0['rows'] if x['mc'] and x['lim'] and not x['lim']['nt']}
     json.dump(snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
-    print('week proposal saved:', os.path.basename(WK), len(snap), 'cards')
+    pts_spend(PL, snap)
+    print('week proposal saved:', os.path.basename(WK), len(snap), 'cards; behaviour points spent by', sum(1 for s in snap.values() if s.get('spend')), 'cards')
+elif PL is None:   # предложение недели уже есть (до баллов) — начисляем баллы, тратить начнём со следующего понедельника
+    E0 = export(); PL = pts_earn(E0['rows'], E0); pts_spend(PL, {})
+    print('behaviour points started:', sum(1 for v in PL['pts'].values() if v), 'cards with points')
+embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
 embed('WEEKP', json.dumps(json.load(open(WK, encoding='utf-8')), ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/'))
 E = export(); R = E['rows']; H = E['H']
 _snap = json.load(open(WK, encoding='utf-8'))
-_new = {x['mc']: {k: x['lim'][k] for k in ('T', 'cur', 'nT', 'nL', 'tw', 'lw')}
+_new = {x['mc']: {k: x['lim'][k] for k in SNAPK}
         for x in R if x['mc'] and x['lim'] and not x['lim']['nt'] and x['mc'] not in _snap}
 if _new:   # клиент, которого не было в понедельник (новый или сменилась главная карточка), — фиксируем с первого дня, где он появился
     _snap.update(_new); json.dump(_snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
+    pts_spend(PL, _new)
     embed('WEEKP', json.dumps(_snap, ensure_ascii=False, separators=(',', ':')).replace('</', '<' + chr(92) + '/'))
     print('week proposal: added', len(_new), 'cards'); E = export(); R = E['rows']
 RUG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
@@ -124,8 +162,8 @@ def limits_wb():
     w['A1'].font = Font(size=14, bold=True, color='1F3A5F')
     head = ['Код карточки 1С', 'Карточка 1С', 'Группа 1С (если срок/лимит на группе)', 'Менеджер', 'Цвет',
             'Срок сейчас, дн.', 'НОВЫЙ СРОК, дн.', 'Почему такой срок', 'Срок: что меняем',
-            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем']
-    widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18]
+            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем', 'Баллы поведения (0–20): было → после этой недели']
+    widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18, 14]
     for j, (h, wd) in enumerate(zip(head, widths), 1):
         c = w.cell(2, j, h); c.fill = HEAD; c.font = Font(color='FFFFFF', bold=True); c.alignment = MID; c.border = BOX
         w.column_dimensions[get_column_letter(j)].width = wd
@@ -137,7 +175,8 @@ def limits_wb():
         l = x['lim']; rr = 3 + n; tc, lc = t_change(l), l_change(l)
         newL = 1 if l['pre'] or l['nL'] == 1 else l['nL'] if l['nL'] is not None else '—'
         vals = [x['mc'], x['mcn'], x['grp'] or '', x['m'] or '—', f"{GL[x['col']]} {COLW[x['col']]}",
-                term_now(l), 0 if l['pre'] else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc]
+                term_now(l), 0 if l['pre'] else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc,
+                '' if l.get('P') is None else f"{l['P']} → {l['P'] - (l.get('spend') or 0)}" if l.get('spend') else l['P']]
         for j, v in enumerate(vals, 1):
             c = w.cell(rr, j, v); c.border = BOX; c.alignment = MID if j in (1, 5, 6, 7) else WRAP
             if j in (10, 11) and isinstance(v, (int, float)): c.number_format = '"$"#,##0'
@@ -148,7 +187,7 @@ def limits_wb():
         for j, t in ((9, tc), (13, lc)):
             f = tone(t)
             if f: w.cell(rr, j).font = f
-    w.auto_filter.ref = f'A2:M{2 + len(sel)}'; w.sheet_view.zoomScale = 90
+    w.auto_filter.ref = f'A2:N{2 + len(sel)}'; w.sheet_view.zoomScale = 90
     return wb, len(sel)
 
 LNAME = f'Новые сроки и лимиты для 1С — {MON}.xlsx'
