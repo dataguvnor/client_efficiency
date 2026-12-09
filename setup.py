@@ -54,13 +54,15 @@ else:
     print('OK  распаковано из', os.path.basename(z))
 
 step('4. Логин 1С')
-ok = os.path.exists(SECRET) and all(
+SECRET = os.environ.get('ONEC_ENV_FILE') or SECRET
+ok = all(os.environ.get('ONEC_' + k) for k in ('BASE_URL', 'USERNAME', 'PASSWORD')) or os.path.exists(SECRET) and all(
     any(l.strip().startswith(k + '=') and l.strip() != k + '=' for l in open(SECRET, encoding='utf-8-sig'))
     for k in ('BASE_URL', 'USERNAME', 'PASSWORD'))
 if not ok:
-    stop('нет логина 1С. Скопируйте «3 - Приложение/_1c_secret.env.example» в «3 - Приложение/_1c_secret.env», '
+    stop('нет логина 1С. Если доступ к OData уже есть — задайте ONEC_ENV_FILE (путь к файлу с BASE_URL / USERNAME / PASSWORD) '
+         'или ONEC_BASE_URL / ONEC_USERNAME / ONEC_PASSWORD. Иначе скопируйте «3 - Приложение/_1c_secret.env.example» в «3 - Приложение/_1c_secret.env», '
          'впишите USERNAME и PASSWORD (пользователь 1С с доступом к OData на чтение) и запустите снова.')
-print('OK  файл заполнен (содержимое не показываем)')
+print('OK  логин найден (содержимое не показываем)')
 
 step('5. Выгрузка из 1С и сборка страницы (около минуты)')
 code, out = run([PY, 'refresh.py'], timeout=900)
@@ -100,7 +102,8 @@ elif os.name == 'nt':
     if r.returncode: stop('не удалось создать задание Windows: ' + (r.stdout + r.stderr))
     print('OK  задание Windows «%s», каждый день 06:00' % TASK)
 else:
-    line = f'0 6 * * * cd "{APP}" && "{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
+    envf = f'ONEC_ENV_FILE="{os.environ["ONEC_ENV_FILE"]}" ' if os.environ.get('ONEC_ENV_FILE') else ''
+    line = f'0 6 * * * cd "{APP}" && {envf}"{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
     cur = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
     if TASK in cur: print('OK  уже стоит в crontab')
     else:

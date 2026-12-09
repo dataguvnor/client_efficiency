@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Reusable 1C OData client. Reads _1c_secret.env at runtime. Handles Cyrillic entity names."""
+"""Reusable 1C OData client. Reads the 1C login at runtime (env vars, ONEC_ENV_FILE or _1c_secret.env). Handles Cyrillic entity names."""
 import base64, json, ssl, urllib.parse, urllib.request
 from pathlib import Path
 HERE = Path(__file__).parent
+import os
+# Логин 1С: переменные окружения ONEC_BASE_URL / ONEC_USERNAME / ONEC_PASSWORD, или файл из ONEC_ENV_FILE,
+# или _1c_secret.env рядом (BASE_URL / USERNAME / PASSWORD). Уже есть доступ к OData — укажите его, копировать не нужно.
 _e = {}
-for _l in (HERE / "_1c_secret.env").read_text(encoding="utf-8-sig").splitlines():
-    _l = _l.strip()
-    if _l and not _l.startswith("#") and "=" in _l:
-        k, v = _l.split("=", 1); _e[k.strip()] = v.strip()
+if all(os.environ.get("ONEC_" + k) for k in ("BASE_URL", "USERNAME", "PASSWORD")):
+    _e = {k: os.environ["ONEC_" + k] for k in ("BASE_URL", "USERNAME", "PASSWORD")}
+else:
+    for _l in Path(os.environ.get("ONEC_ENV_FILE") or HERE / "_1c_secret.env").read_text(encoding="utf-8-sig").splitlines():
+        _l = _l.strip()
+        if _l and not _l.startswith("#") and "=" in _l:
+            k, v = _l.split("=", 1); _e[k.strip()] = v.strip()
 BASE = _e["BASE_URL"].rstrip("/") + "/"
 _TOK = base64.b64encode(f'{_e["USERNAME"]}:{_e["PASSWORD"]}'.encode("utf-8")).decode()
 HDR = {"Authorization": "Basic " + _TOK, "Accept": "application/json"}

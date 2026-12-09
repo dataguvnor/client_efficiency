@@ -12,7 +12,8 @@ os.makedirs(WIN, exist_ok=True)
 # _odata.py лежит рядом; логин — в _1c_secret.env рядом с ним (в репозиторий не входит).
 # На этом ПК логин лежит в другом проекте — тогда берём оттуда.
 _OLD = r'D:\SIYOB\SamPlast\Proactive\last task'
-sys.path.insert(0, _OLD if not os.path.exists(os.path.join(HERE, '_1c_secret.env')) and os.path.exists(_OLD) else HERE)
+_OWN = os.path.exists(os.path.join(HERE, '_1c_secret.env')) or os.environ.get('ONEC_ENV_FILE') or os.environ.get('ONEC_PASSWORD')
+sys.path.insert(0, HERE if _OWN or not os.path.exists(_OLD) else _OLD)
 from _odata import q
 
 LIVE_FROM = dt.date(2026, 11, 1)

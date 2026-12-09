@@ -17,5 +17,5 @@ E.CL.forEach((c, k) => {
     a: v.a, usual: r.usual[i], d: c.d[i], tr: v.tr, ok: v.ok, ep: Math.round(r.ep[i]), g3: E.pctOf(v.x3, v.y3), s6: c.s6,
     fc: w ? { to: w.to, p: w.p, txt: E.fsay(r.col[i], w) } : null });
 });
-fs.writeFileSync(process.argv[3], JSON.stringify({ month: E.M[i], H: E.S.H, cut: E.S.cut, raiseL: E.S.raiseL, raiseT: E.S.raiseT, tMonths: E.S.tMonths, tday: E.termDay().now, tnext: E.dayRu(E.termDay().d), maxTerm: E.S.maxTerm, capM: E.S.capM, rows: out }));
+fs.writeFileSync(process.argv[3], JSON.stringify({ month: E.M[i], H: E.S.H, cut: E.S.cut, cutL: E.S.cutL, raiseL: E.S.raiseL, raiseT: E.S.raiseT, tMonths: E.S.tMonths, tday: E.termDay().now, tnext: E.dayRu(E.termDay().d), maxTerm: E.S.maxTerm, capM: E.S.capM, rows: out }));
 console.log('exported', out.length);
