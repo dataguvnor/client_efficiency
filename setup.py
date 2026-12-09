@@ -7,7 +7,9 @@
 
 Логин 1С скрипт не спрашивает и не пишет: файл «3 - Приложение/_1c_secret.env» человек заполняет сам (образец рядом).
 Каждый шаг печатает OK или что сделать. Повторный запуск безопасен."""
-import os, sys, glob, shutil, zipfile, subprocess, platform
+import os, sys, glob, shutil, zipfile, subprocess, platform, time
+SYS_OFF = time.localtime().tm_gmtoff // 60   # смещение часов сервера от UTC, мин (cron считает по ним)
+if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, '3 - Приложение')
@@ -111,12 +113,12 @@ elif os.name == 'nt':
     print('OK  задание Windows «%s», каждый день 06:00 (если ПК был выключен — при включении)' % TASK)
 else:
     nd = os.path.dirname(node)   # cron не знает PATH пользователя — кладём туда папку Node
-    line = f'0 6 * * * cd "{APP}" && PATH="{nd}:/usr/local/bin:/usr/bin:/bin" "{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
+    m = (6 * 60 - (5 * 60 - SYS_OFF)) % (24 * 60)   # 06:00 по Ташкенту (UTC+5) на часах сервера: на сервере с UTC это 01:00
+    line = f'{m % 60} {m // 60} * * * cd "{APP}" && TZ=Asia/Tashkent PATH="{nd}:/usr/local/bin:/usr/bin:/bin" "{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
     cur = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
-    if TASK in cur: print('OK  уже стоит в crontab')
-    else:
-        r = subprocess.run(['crontab', '-'], input=cur.rstrip('\n') + ('\n' if cur.strip() else '') + line + '\n', text=True)
-        if r.returncode: stop('не удалось записать crontab')
-        print('OK  crontab: каждый день 06:00 (время сервера)')
+    keep = [l for l in cur.splitlines() if TASK not in l]   # старую строку задания заменяем, а не дублируем
+    r = subprocess.run(['crontab', '-'], input='\n'.join(keep + [line]) + '\n', text=True)
+    if r.returncode: stop('не удалось записать crontab')
+    print(f'OK  crontab: каждый день 06:00 по Ташкенту (на часах сервера {m // 60:02d}:{m % 60:02d})')
 
 print(f'\nГОТОВО. Страница: {os.path.join(ROOT, "Профиль клиентов.html")}')

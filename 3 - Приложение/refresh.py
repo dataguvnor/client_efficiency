@@ -8,6 +8,7 @@
 Если шаг не прошёл, старая страница остаётся как была, а причина пишется в refresh_log.txt.
 Старое приложение «Живой балл» (папки 1, 2, 4 и build_app.py) больше не обновляется."""
 import os, sys, subprocess, datetime as dt, time
+if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, 'refresh_log.txt')
 STEPS = [(HERE, 'pull_1c.py'), (HERE, 'score.py'), (HERE, 'weekly.py')]   # weekly.py: Excel для кнопки — каждый день, письма и Telegram — по понедельникам

@@ -10,7 +10,8 @@
 Баллы, цвета, сигналы и прогноз считает сама страница — поэтому любую настройку там можно поменять и сразу увидеть итог.
 Каждый день сохраняет сегодняшние числа по клиентам в data/live/days (90 дней). С 8 декабря 2026 страница их не показывает
 (блок «Что изменилось» убран по просьбе пользователя); дневник оставлен, чтобы его можно было вернуть."""
-import os, re, json, glob, calendar, collections, datetime as dt
+import os, re, json, glob, calendar, collections, datetime as dt, time
+if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
 import numpy as np, pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__)); SC = os.path.dirname(HERE)

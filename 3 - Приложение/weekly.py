@@ -11,7 +11,8 @@
   3. Telegram: бот отправляет этот Excel со сводкой в группу менеджеров (настройка — _tg_bot.env, см. ниже).
 Срок: опаздывает — минус 20% лишних дней; лимит: превысил или опаздывает — минус 5% в неделю; зелёный без сигнала — лимит +5% каждую неделю, срок +20% запаса раз в месяц (правила — в page.html, limits()).
 Запуск: python weekly.py (каждый день; отчёт — по понедельникам)  ·  python weekly.py --force (отчёт в любой день)."""
-import os, sys, json, subprocess, tempfile, collections, urllib.parse, datetime as dt
+import os, sys, json, subprocess, tempfile, collections, urllib.parse, datetime as dt, time
+if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
 from openpyxl import Workbook
 import io
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side

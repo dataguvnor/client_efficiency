@@ -6,6 +6,7 @@
 Read-only: only GET requests through _odata.q. The login is in _1c_secret.env next to _odata.py (never in git).
 History before LIVE_FROM stays in the saved yearly files."""
 import os, sys, json, time, calendar, collections, datetime as dt
+if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
 HERE = os.path.dirname(os.path.abspath(__file__)); SC = os.path.dirname(HERE)
 DATA = os.path.join(SC, 'data'); LIVE = os.path.join(DATA, 'live'); WIN = os.path.join(LIVE, 'win')
 os.makedirs(WIN, exist_ok=True)
