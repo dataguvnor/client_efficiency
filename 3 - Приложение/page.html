@@ -491,7 +491,7 @@ function listView() {
   let h = `<div class="chips">` + [['all', 'Все ' + ks.length], ['2', badge(2) + ' ' + cnt[2]], ['1', badge(1) + ' ' + cnt[1]], ['0', badge(0) + ' ' + cnt[0]], ['quiet', 'Не покупают год · ' + DATA.quiet.length]]
     .map(([f, t]) => `<span class="chip${st.filter === f ? ' on' : ''}" data-f="${f}">${t}</span>`).join('') +
     `<select id="mgr"><option value="">Все менеджеры</option>${mgrs.map(m => `<option${m === st.mgr ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>
-     <input id="q" type="search" placeholder="Поиск клиента" value="${esc(st.q)}"> <button id="csv">Скачать для Excel</button></div>`;
+     <input id="q" type="search" placeholder="Поиск клиента" value="${esc(st.q)}"> <button id="csv" title="Все оценённые клиенты с баллом, частями, долгом и прибылью — файл Excel">⬇ Все клиенты в Excel</button></div>`;
   if (st.filter === 'quiet') return h + quietView();
   let sel = ks.filter(k => (st.filter === 'all' || RES[k].col[NOW] === +st.filter) && (!st.mgr || CL[k].m === st.mgr) && (!st.q || CL[k].n.toLowerCase().includes(st.q.toLowerCase())));
   const key = { name: k => CL[k].n, sc: k => RES[k].sc[NOW], ep: k => RES[k].ep[NOW], d: k => CL[k].d[NOW], a: k => CL[k].a[NOW] ?? -1, fc: k => FC[k] ? 2 * FC[k].p[0] + FC[k].p[1] : -1 }[st.sort];   // прогноз: сверху — у кого хуже
@@ -790,15 +790,61 @@ function letter(k) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + html], { type: 'application/msword' }));
   a.download = `Письмо менеджеру — ${c.n.replace(/[\/:*?"<>|]/g, '')} ${DATA.asof.slice(0, 10)}.doc`; a.click();
 }
+// «Скачать Excel» на вкладке «Все клиенты»: настоящий .xlsx (не CSV — CSV в Excel с запятой-разделителем ломался в один столбец)
+function xlsxBlob(head, rows, widths) {
+  const X = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  const col = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; };
+  const cell = (v, r, c, st) => { const ref = col(c) + r;
+    if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}" s="${st || 2}"><v>${v}</v></c>`;
+    if (v === null || v === undefined || v === '') return '';
+    return `<c r="${ref}" t="inlineStr" s="${st || 0}"><is><t xml:space="preserve">${X(v)}</t></is></c>`; };
+  const last = col(head.length - 1) + (rows.length + 1);
+  const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    `<dimension ref="A1:${last}"/><cols>` + widths.map((w, k) => `<col min="${k + 1}" max="${k + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols><sheetData>' +
+    `<row r="1">${head.map((h, c) => cell(h, 1, c, 1)).join('')}</row>` +
+    rows.map((row, k) => `<row r="${k + 2}">${row.map((v, c) => cell(v, k + 2, c)).join('')}</row>`).join('') +
+    `</sheetData><autoFilter ref="A1:${last}"/></worksheet>`;
+  const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0;-#,##0;0"/></numFmts>' +
+    '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3864"/></patternFill></fill></fills>' +
+    '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' +
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>' +
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  const files = [
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Клиенты" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">\'Клиенты\'!$A$1:$' + last.replace(/(\d+)$/, '$$$1') + '</definedName></definedNames></workbook>'],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml', sheet], ['xl/styles.xml', styles]];
+  // ZIP без сжатия
+  const enc = new TextEncoder(), crcT = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcT[n] = c >>> 0; }
+  const crc = b => { let c = 0xFFFFFFFF; for (let k = 0; k < b.length; k++) c = crcT[(c ^ b[k]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const parts = [], cd = []; let off = 0;
+  const hdr = (sig, fields) => { const b = new DataView(new ArrayBuffer(4 + fields.reduce((a, f) => a + f[1], 0))); b.setUint32(0, sig, true); let o = 4; for (const [v, n] of fields) { n === 2 ? b.setUint16(o, v, true) : b.setUint32(o, v, true); o += n; } return new Uint8Array(b.buffer); };
+  for (const [name, text] of files) {
+    const nm = enc.encode(name), data = enc.encode(text), c = crc(data);
+    const lh = hdr(0x04034b50, [[20, 2], [0x0800, 2], [0, 2], [0, 2], [0x21, 2], [c, 4], [data.length, 4], [data.length, 4], [nm.length, 2], [0, 2]]);
+    parts.push(lh, nm, data);
+    cd.push(hdr(0x02014b50, [[20, 2], [20, 2], [0x0800, 2], [0, 2], [0, 2], [0x21, 2], [c, 4], [data.length, 4], [data.length, 4], [nm.length, 2], [0, 2], [0, 2], [0, 2], [0, 2], [0, 4], [off, 4]]), nm);
+    off += lh.length + nm.length + data.length;
+  }
+  const cdSize = cd.reduce((a, b) => a + b.length, 0);
+  const end = hdr(0x06054b50, [[0, 2], [0, 2], [files.length, 2], [files.length, 2], [cdSize, 4], [off, 4], [0, 2]]);
+  return new Blob([...parts, ...cd, end], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
 function csv() {
   const head = ['Клиент', 'Менеджер', 'Цвет', 'Балл', ...PARTS, 'Ждёт оплаты, дн.', 'Срок в 1С, дн.', 'Долг сегодня $ (минус — предоплата)', 'Из него за тару $', 'Откат за 12 мес. $', 'Прибыль за последние 12 мес. $', 'Место по прибыли', 'Сигнал', 'Прогноз на ' + S.H + ' мес. (цвет, насколько уверены)', 'Что делать'];
-  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
-  const lines = [head.map(q).join(';')];
+  const rows = [];
   CL.forEach((c, k) => { const r = RES[k]; if (r.col[NOW] === null) return;
-    lines.push([c.n, c.m, COLW[r.col[NOW]], bal(r.sc[NOW]), ...r.pt[NOW].map(x => x === null ? 'нет тары' : Math.round(x)), c.a[NOW], c.nt ? 'не проверяем' : c.tm || 'не задан', Math.round(c.d[NOW]), c.tr[NOW], c.ok[NOW], Math.round(r.ep[NOW]), Math.round(r.pos[NOW]),
-      r.sig[NOW].join('; '), fcText(k), ADV[k].t].map(q).join(';')); });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'Профиль клиентов ' + DATA.asof.slice(0, 10) + '.csv'; a.click();
+    rows.push([c.n, c.m || '', COLW[r.col[NOW]], bal(r.sc[NOW]), ...r.pt[NOW].map(x => x === null ? 'нет тары' : Math.round(x)), c.a[NOW], c.nt ? 'не проверяем' : c.tm || 'не задан', Math.round(c.d[NOW]), Math.round(c.tr[NOW] || 0), Math.round(c.ok[NOW] || 0), Math.round(r.ep[NOW]), Math.round(r.pos[NOW]),
+      r.sig[NOW].join('; '), fcText(k), ADV[k].t]); });
+  rows.sort((a, b) => b[4 + PARTS.length + 5] - a[4 + PARTS.length + 5]);   // сначала самые выгодные
+  const widths = [40, 22, 11, 8, ...PARTS.map(() => 11), 11, 11, 14, 12, 12, 15, 10, 30, 26, 60];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(xlsxBlob(head, rows, widths));
+  a.download = 'Профиль клиентов — все клиенты ' + DATA.asof.slice(0, 10) + '.xlsx'; a.click();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { st.tab = b.dataset.t; st.client = -1; render(); });
 // «Правила и настройки» — отдельная страница с адресом #rules (кнопка «Назад» в браузере тоже работает)
