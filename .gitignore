@@ -16,3 +16,8 @@
 !/data/
 /data/*
 !/data/accounts.json
+!/requirements.txt
+!/3 - Приложение/_odata.py
+!/3 - Приложение/_1c_secret.env.example
+!/CLAUDE.md
+!/setup.py

@@ -3,13 +3,16 @@
     data/live/rev.json, ar.json, deb.json  - the same rows as rev_YYYY / ar_YYYY / deb_N, from LIVE_FROM to now
     data/live/cards.json                   - client cards as they are now (+ balance now, + frozen Ост2024/Ост2026)
     data/live/meta.json                    - when the data was read
-Read-only: only GET requests through _odata.q. The login stays in the other project's _1c_secret.env.
+Read-only: only GET requests through _odata.q. The login is in _1c_secret.env next to _odata.py (never in git).
 History before LIVE_FROM stays in the saved yearly files."""
 import os, sys, json, time, calendar, collections, datetime as dt
 HERE = os.path.dirname(os.path.abspath(__file__)); SC = os.path.dirname(HERE)
 DATA = os.path.join(SC, 'data'); LIVE = os.path.join(DATA, 'live'); WIN = os.path.join(LIVE, 'win')
 os.makedirs(WIN, exist_ok=True)
-sys.path.insert(0, r'D:\SIYOB\SamPlast\Proactive\last task')
+# _odata.py лежит рядом; логин — в _1c_secret.env рядом с ним (в репозиторий не входит).
+# На этом ПК логин лежит в другом проекте — тогда берём оттуда.
+_OLD = r'D:\SIYOB\SamPlast\Proactive\last task'
+sys.path.insert(0, _OLD if not os.path.exists(os.path.join(HERE, '_1c_secret.env')) and os.path.exists(_OLD) else HERE)
 from _odata import q
 
 LIVE_FROM = dt.date(2026, 11, 1)

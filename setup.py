@@ -1,0 +1,102 @@
+# -*- coding: utf-8 -*-
+"""Установка «Профиля клиентов» одной командой.
+
+    python setup.py                       — проверить, установить пакеты, распаковать данные, собрать страницу и проверить её
+    python setup.py --data ПУТЬ_К_ZIP     — то же, данные взять из этого архива
+    python setup.py --schedule            — ещё и поставить ежедневный запуск в 06:00 (cron на Linux, Планировщик на Windows)
+
+Логин 1С скрипт не спрашивает и не пишет: файл «3 - Приложение/_1c_secret.env» человек заполняет сам (образец рядом).
+Каждый шаг печатает OK или что сделать. Повторный запуск безопасен."""
+import os, sys, glob, shutil, zipfile, subprocess, platform
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.join(ROOT, '3 - Приложение')
+SECRET = os.path.join(APP, '_1c_secret.env')
+ZIPNAME = 'Профиль клиентов — данные для сервера.zip'
+TASK = 'SamPlast client profile refresh'
+PY = sys.executable
+args = sys.argv[1:]
+
+
+def step(t): print(f'\n== {t}', flush=True)
+def stop(msg): print(f'\nСТОП: {msg}'); sys.exit(1)
+def run(cmd, **kw):
+    r = subprocess.run(cmd, cwd=APP, capture_output=True, text=True, encoding='utf-8', errors='replace', **kw)
+    out = (r.stdout + r.stderr).strip()
+    return r.returncode, out
+
+
+step('1. Python и Node')
+if sys.version_info < (3, 10): stop(f'нужен Python 3.10+, сейчас {platform.python_version()}')
+node = shutil.which('node')
+if not node: stop('нет Node.js 18+ (нужен для понедельничного отчёта). Установите Node и запустите снова.')
+print('OK  Python', platform.python_version(), '· Node', subprocess.run([node, '-v'], capture_output=True, text=True).stdout.strip())
+
+step('2. Пакеты Python')
+r = subprocess.run([PY, '-m', 'pip', 'install', '-q', '-r', os.path.join(ROOT, 'requirements.txt')])
+if r.returncode: stop('pip install не прошёл — см. сообщение выше')
+print('OK')
+
+step('3. Данные истории (data, limit_check)')
+need = [os.path.join(ROOT, 'data', 'cards.json'), os.path.join(ROOT, 'limit_check', 'deb_1.json')]
+if all(os.path.exists(p) for p in need):
+    print('OK  уже на месте')
+else:
+    z = args[args.index('--data') + 1] if '--data' in args else None
+    z = z or next(iter(glob.glob(os.path.join(ROOT, '*данные для сервера*.zip'))), None)
+    if not z or not os.path.exists(z):
+        stop(f'нет данных истории. Положите архив «{ZIPNAME}» в корень репозитория '
+             f'(или укажите: python setup.py --data ПУТЬ) — его даёт владелец проекта, в git его нет.')
+    zipfile.ZipFile(z).extractall(ROOT)
+    if not all(os.path.exists(p) for p in need): stop(f'в архиве {z} нет data/ или limit_check/')
+    print('OK  распаковано из', os.path.basename(z))
+
+step('4. Логин 1С')
+ok = os.path.exists(SECRET) and all(
+    any(l.strip().startswith(k + '=') and l.strip() != k + '=' for l in open(SECRET, encoding='utf-8-sig'))
+    for k in ('BASE_URL', 'USERNAME', 'PASSWORD'))
+if not ok:
+    stop('нет логина 1С. Скопируйте «3 - Приложение/_1c_secret.env.example» в «3 - Приложение/_1c_secret.env», '
+         'впишите USERNAME и PASSWORD (пользователь 1С с доступом к OData на чтение) и запустите снова.')
+print('OK  файл заполнен (содержимое не показываем)')
+
+step('5. Выгрузка из 1С и сборка страницы (около минуты)')
+code, out = run([PY, 'refresh.py'], timeout=900)
+print(out[-1500:])
+log = open(os.path.join(APP, 'refresh_log.txt'), encoding='utf-8', errors='replace').read().splitlines()[-6:]
+if code or not any('refresh finished' in l for l in log) or any('FAILED' in l.upper() for l in log):
+    stop('обновление не прошло — причина в «3 - Приложение/refresh_log.txt»')
+if "{'cards': 0, 'usd': 0}" not in '\n'.join(log): stop('долги не сошлись с 1С — см. refresh_log.txt')
+print('OK  долги сверены с 1С')
+
+step('6. Проверка правил страницы')
+code, out = run([PY, 'check_page.py'], timeout=600)
+last = out.splitlines()[-1] if out else ''
+print(last)
+if code or 'colour differences 0' not in last or 'signal-count differences 0' not in last: stop('проверка не прошла')
+print('OK')
+
+step('7. Понедельничный отчёт (пробный)')
+code, out = run([PY, 'weekly.py', '--force'], timeout=300)
+print(out.splitlines()[-1] if out else '')
+if code: stop('понедельничный отчёт не собрался:\n' + out[-1500:])
+print('OK  папка «Понедельник»')
+
+step('8. Ежедневный запуск в 06:00')
+if '--schedule' not in args:
+    print('Пропущено. Чтобы поставить: python setup.py --schedule')
+elif os.name == 'nt':
+    tr = f'"{PY}" "{os.path.join(APP, "refresh.py")}"'
+    r = subprocess.run(['schtasks', '/Create', '/F', '/TN', TASK, '/SC', 'DAILY', '/ST', '06:00', '/TR', tr], capture_output=True, text=True)
+    if r.returncode: stop('не удалось создать задание Windows: ' + (r.stdout + r.stderr))
+    print('OK  задание Windows «%s», каждый день 06:00' % TASK)
+else:
+    line = f'0 6 * * * cd "{APP}" && "{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
+    cur = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
+    if TASK in cur: print('OK  уже стоит в crontab')
+    else:
+        r = subprocess.run(['crontab', '-'], input=cur.rstrip('\n') + ('\n' if cur.strip() else '') + line + '\n', text=True)
+        if r.returncode: stop('не удалось записать crontab')
+        print('OK  crontab: каждый день 06:00 (время сервера)')
+
+print(f'\nГОТОВО. Страница: {os.path.join(ROOT, "Профиль клиентов.html")}')
