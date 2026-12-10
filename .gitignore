@@ -22,3 +22,14 @@
 !/CLAUDE.md
 !/setup.py
 !/3 - Приложение/_tg_bot.env.example
+# прогон правил: только код и README (данные клиентов — *.json, sim.pkl, выгрузки — не коммитим)
+!/3 - Приложение/_replay/
+/3 - Приложение/_replay/*
+!/3 - Приложение/_replay/README.md
+!/3 - Приложение/_replay/sim.py
+!/3 - Приложение/_replay/build2.py
+!/3 - Приложение/_replay/compare.py
+!/3 - Приложение/_replay/pivot2.py
+!/3 - Приложение/_replay/start_tl.py
+!/3 - Приложение/_replay/pull_daily.py
+!/3 - Приложение/_replay/cmp_lim.js
