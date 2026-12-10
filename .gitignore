@@ -12,8 +12,9 @@
 !/3 - Приложение/export_week.js
 !/3 - Приложение/check_page.py
 !/3 - Приложение/check_page.js
-!/3 - Приложение/scores_by_month.py
-!/3 - Приложение/scores_by_month.js
+!/3 - Приложение/scores_page.py
+!/3 - Приложение/scores_page.js
+!/3 - Приложение/scores_page.html
 !/3 - Приложение/Обновить из 1С.bat
 !/data/
 /data/*
@@ -35,3 +36,6 @@
 !/3 - Приложение/_replay/start_tl.py
 !/3 - Приложение/_replay/pull_daily.py
 !/3 - Приложение/_replay/cmp_lim.js
+!/3 - Приложение/_replay/run_live.py
+!/3 - Приложение/_replay/build_live.py
+!/3 - Приложение/_replay/pivot_live.py

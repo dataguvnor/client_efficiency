@@ -20,11 +20,18 @@ M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 S = dict(wP=35, wE=0, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
          stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
-r100 = lambda x: round(x / 1000) * 1000 if x >= 10000 else round(x / 100) * 100
+r100 = lambda x: math.floor(x / 1000 + 0.5) * 1000 if x >= 10000 else math.floor(x / 100 + 0.5) * 100   # как Math.round на странице: ровно половина — вверх (round() в Python округлил бы $450 до $400)
 up100 = lambda x: math.ceil(x / 1000) * 1000 if x >= 10000 else math.ceil(x / 100) * 100
 iAug = M.index('2026-08'); iSep = iAug + 1
 START, TODAY = dt.date(2026, 8, 31), dt.date(2026, 12, 6)
 POLICIES = ('A', 'B', 'C', 'D')
+# Решение 10.12.2026: баллы поведения тратятся только в день НАСТОЯЩЕГО заказа, когда клиент опаздывает по сроку или не проходит в лимит.
+# В понедельник (без заказа) баллы не тратим. Покупок, которых в жизни не было, не придумываем.
+ORDER_POINTS = True    # False — как раньше: «извинение» и срок +20% ещё и по понедельникам
+# Решение 10.12.2026 (2): срок клиента на старте — базовый (июнь 2026, data/base_terms.json) и он же максимум: правило «сейчас» выше не поднимает.
+_bt = os.path.join(SC, 'data', 'base_terms.json')
+BASE_T = json.load(open(_bt, encoding='utf-8'))['terms'] if os.path.exists(_bt) else None
+ASSUME = False         # True — как раньше: клиент, которого в жизни не пускали, «покупает как обычно» (по тренду)
 MEND = {dt.date(2026, 9, 30): iAug + 1, dt.date(2026, 10, 31): iAug + 2, dt.date(2026, 11, 30): iAug + 3}
 
 # ---------- фактические баллы по месяцам (как check_page.py) ----------
@@ -143,15 +150,17 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None):
     # Нет продаж год назад (новый клиент) — не меняем. Еженедельных урезаний и повышений больше нет.
     if c['nt']: lw = 'лимит не проверяем'
     elif pre or nT == 0: nL = 1; lw = 'только предоплата'
-    elif first_mon(d) and g is not None:                # раз в месяц: средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше одной обычной закупки
-        gg, Dly, ty, ly = g
+    elif g is not None and (first_mon(d) if cur > 1 else (U >= 1 or g[1] > 0)):
+        # как на странице: заданный лимит — раз в месяц (неделя 1-го числа); не заданный в 1С — в любой понедельник, если клиент покупал за полгода или был долг в 2025 г.
+        gg, Dly, ty, ly = g                              # средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше одной обычной закупки
         nL = max(r100(Dly * (1 + gg / 2)), one, 100)
-        lw = (f'неделя 1-го числа: продажи 12 мес. ${ty:,.0f} к ${ly:,.0f} годом раньше ({gg * 100:+.0f}%); средний долг 2025 г. ${Dly:,.0f} × (1 {gg * 50:+.0f}%)'
+        lw = (('неделя 1-го числа: ' if cur > 1 else 'в 1С не задан: ') + f'продажи 12 мес. ${ty:,.0f} к ${ly:,.0f} годом раньше ({gg * 100:+.0f}%); средний долг 2025 г. ${Dly:,.0f} × (1 {gg * 50:+.0f}%)'
               + (' → не меньше одной обычной закупки' if nL == one and one > r100(Dly * (1 + gg / 2)) else ''))
-    elif cur > 1: lw = 'лимит меняется раз в месяц, в неделю 1-го числа' if not first_mon(d) else 'новый клиент (меньше года) — не меняем'
+    elif cur > 1: lw = 'лимит меняется раз в месяц, в неделю 1-го числа' if g is not None else 'новый клиент (меньше года) — не меняем'
+    elif g is not None: lw = 'за полгода не покупал'
     elif U >= 1:                                         # в 1С не задан, новый клиент — ставим от покупок
         ref = max(100, r100(U * nT / 30)); nL = max(ref, one); lw = f'новый клиент, в 1С не задан: покупки ${U:,.0f}/мес × {nT} дн. ÷ 30, не меньше одной обычной закупки'
-        if D_ > nL: nL = up100(D_); lw += ', не ниже долга'
+        if D_ > nL and not a > T0: nL = up100(D_); lw += ', не ниже долга'   # как на странице: только тому, кто платит в срок
     else: lw = 'за полгода не покупал'
     return nT, nL, tw, lw
 
@@ -260,6 +269,9 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     # состояние прогона
     T, cur, src = _ST[str(k)] if str(k) in _ST else (c['tm'], c['lm'], 'как сейчас')
     T = int(T)
+    if BASE_T and pol == 'A' and not c.get('grp') and c['mc'] in BASE_T and BASE_T[c['mc']]['t'] is not None:
+        T = int(BASE_T[c['mc']]['t']); src = 'срок — июнь 2026 (' + BASE_T[c['mc']]['src'] + ')'
+    Tcap = (T or S['baseDays']) if BASE_T and pol == 'A' else None   # максимум срока
     pts = 0
     if use_points:
         sc_act = ACT[k][0]
@@ -464,12 +476,12 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             T_old, cur_old = T, cur
             spent_mon = []; pts_before = pts
             T0m = T or S['baseDays']
-            if pa and not nt and cur != 1 and T != 0 and 0 < st['a'] - T0m <= 10 and pts >= 10 and d > excused[0]:
+            if pa and not ORDER_POINTS and not nt and cur != 1 and T != 0 and 0 < st['a'] - T0m <= 10 and pts >= 10 and d > excused[0]:
                 pts -= 10; excused[0] = d + dt.timedelta(6); spent_mon.append(f'−10: извинение, опаздывал {st["a"] - T0m} дн.')
                 if block and trend and blocked_real_week.get(d) and not theo[0]:
                     switch(d); spent_mon.append('дальше — как обычно (по тренду)')
                 st = dict(st, a=min(st['a'], T0m))           # эту неделю не опаздывает: срок и лимит не режем
-            if pa and not nt and cur != 1 and T != 0 and st['a'] - T0m > 10 and pts >= 20 and st['a'] <= math.floor(T0m * 1.2):   # до 10 дней — сначала «извинение» за 10
+            if pa and not ORDER_POINTS and not nt and cur != 1 and T != 0 and st['a'] - T0m > 10 and pts >= 20 and st['a'] <= math.floor(T0m * 1.2):   # до 10 дней — сначала «извинение» за 10
                 pts -= 20; T = math.floor(T0m * 1.2); spent_mon.append(f'−20: срок +20% → {T} дн. (опаздывал {st["a"] - T0m} дн.)')
                 st = state(y, ip, me_col.get(ip), me_sc.get(ip - 2) if ip - 2 >= 0 else None)
             gw = growth(d - dt.timedelta(1))
@@ -477,6 +489,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             if pol == 'B': tw, lw, binfo = limits_b(d, st, one, s3w, use_points, U); gw = None
             else:
                 T, cur, tw, lw = limits(c, T, cur, st['a'], st['D'], U, one, st['col'], st['sig'], d, s3w, gw)
+                if Tcap is not None and T > Tcap: T = Tcap; tw = f'срок {Tcap} дн. — максимум (как в июне 2026), выше не поднимаем'
                 binfo = {}
                 end = d - dt.timedelta(1)
                 recent_late = pol == 'D' and any(end - dt.timedelta(90) <= check <= end for check in late_checks)
@@ -502,7 +515,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         if sale.get(d, 0) > 0:
             wk['real'] += sale[d]
             if not theo[0]: orders.append((sale[d], False))
-        if block and trend and (theo[0] or blocked_real_week.get(mon_of(d))) and ly_day.get(d - dt.timedelta(364), 0) > 0:
+        if ASSUME and block and trend and (theo[0] or blocked_real_week.get(mon_of(d))) and ly_day.get(d - dt.timedelta(364), 0) > 0:
             orders.append((round(ly_day[d - dt.timedelta(364)] * trend, 2), True))
         for s_, is_ass in orders:
             ok = True
@@ -527,6 +540,8 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
                             if is_ass and not theo[0]:
                                 switch(d); wk['spent'].append('дальше — как обычно (по тренду)')
                                 Dd = Dsim(d - dt.timedelta(1)) + sum(v for dd, v in adj.items() if dd == d)
+                        elif pa and ORDER_POINTS and pts >= 20 and over_d > 10 and a <= math.floor(T0 * 1.2):   # 20 баллов: срок +20% покрывает опоздание — заказ проходит
+                            pts -= 20; T = math.floor(T0 * 1.2); Thist.append((d, T)); wk['spent'].append(f'−20: срок +20% → {T} дн. (опаздывал {over_d} дн.)')
                         else: ok = False; wk['why'].add(f'опаздывает {over_d} дн.')
                     raise_to = None
                     if ok and cur > 1 and Dd + s_ > cur:

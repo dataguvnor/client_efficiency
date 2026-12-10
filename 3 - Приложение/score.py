@@ -137,6 +137,10 @@ FIELDS = ['a', 'd', 'o', 'gp', 'ad', 'rv', 'x6', 'y6', 'x3', 'y3', 'ac', 'sp', '
 # x3/y3 — то же за 3 мес   ac — месяцев с покупками из 12   sp — сколько месяцев клиент с нами (не больше 12)   s3/p3 — куплено/оплачено за 3 мес
 # ok — откат снабженцу за 12 мес (уже вычтен из gp)   tr — долг за тару (ящики), $   ta — дней не возвращается самая старая тара
 # a, o считаются без тары: тара — отдельная часть балла
+# Базовые сроки (data/base_terms.json): пока отдел продаж не дал новые, считаем, что срок клиента — как в июне 2026 (история карточек 1С).
+# Этот срок — и максимум: хорошему клиенту выше не поднимаем (расти может лимит), опоздавшему урезаем как раньше. Файла нет — срок из 1С на сегодня.
+_bt = os.path.join(DATA, 'base_terms.json')
+BASE_T = json.load(open(_bt, encoding='utf-8')) if os.path.exists(_bt) else None
 clients, quiet = [], []
 for u in sorted(set(um.index.get_level_values(0))):
     g = um.loc[u].reindex(MONTHS).fillna(0)
@@ -148,7 +152,9 @@ for u in sorted(set(um.index.get_level_values(0))):
     vol = 'Тонн' if tonnes else 'Выручка'
     mc = main_card(u); tm, lm = term_of(mc) if mc else (0, 0.0)
     grp = (cards[mc]['Группа'] or '') if mc and (cards[mc].get('ГрДней') or cards[mc].get('ГрЛимит')) else ''   # срок/лимит из правила группы 1С
-    c = dict(n=u, m=manager(u), t=int(tonnes), tm=tm, lm=lm, ht=int(any(x in TARA for x in unit_cards[u])), mc=mc or '', mcn=(cards[mc]['Имя'].strip() if mc else ''), grp=grp, nt=int(any(x in NO_TERM for x in unit_cards[u])), **{f: [] for f in FIELDS})
+    tm1 = tm                                      # срок в 1С сегодня
+    if BASE_T and mc and not grp and mc in BASE_T['terms'] and BASE_T['terms'][mc]['t'] is not None: tm = int(BASE_T['terms'][mc]['t'])
+    c = dict(n=u, m=manager(u), t=int(tonnes), tm=tm, tm1=tm1, lm=lm, ht=int(any(x in TARA for x in unit_cards[u])), mc=mc or '', mcn=(cards[mc]['Имя'].strip() if mc else ''), grp=grp, nt=int(any(x in NO_TERM for x in unit_cards[u])), **{f: [] for f in FIELDS})
     for i in range(EV, L + 1):
         S = B if i == L else A
         rev12 = S['Выручка'][i - 11:i + 1].sum()
@@ -192,7 +198,7 @@ older_days = sorted(p for p in glob.glob(os.path.join(DAYS, '*.json')) if os.pat
 for p in older_days[:-90]: os.remove(p)            # храним 90 дней
 
 # ---------- 6. Страница ----------
-data = dict(asof=META['asof'], months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
+data = dict(asof=META['asof'], base=BASE_T['label'] if BASE_T else None, months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
             clients=clients, quiet=quiet, built=dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))
 js = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
 html = open(os.path.join(HERE, 'page.html'), encoding='utf-8').read().replace('/*DATA*/null', js)

@@ -53,12 +53,14 @@ MON = today - dt.timedelta(days=today.weekday())
 WKDIR = os.path.join(SC, 'data', 'live', 'weeks'); os.makedirs(WKDIR, exist_ok=True)
 WK = os.path.join(WKDIR, f'{MON}.json')
 embed('WEEKP', 'null')
-# Баллы поведения (0–20) по главной карточке 1С: data/live/points.json. Обновляются один раз за неделю — вместе с предложением недели.
-# +5 за каждый закрытый конец месяца с баллом от 80 (не больше 20). Первый раз — по концам месяцев 2026 года.
-# Тратит их limits() на странице: 10 — «извинение» (опоздание до 10 дн. не режет срок и лимит), 20 — срок или лимит +20%.
+# Баллы поведения (0–20) по главной карточке 1С: data/live/points.json.
+# Копятся: +5 за каждый закрытый конец месяца с баллом от 80 (не больше 20). Первый раз — по концам месяцев 2026 года.
+# Тратятся (правило 10.12.2026) только когда клиент хочет купить, а 1С не пускает: опаздывает по сроку или заказ не помещается в лимит.
+# По понедельникам сами не тратятся. Страница (limits) каждый день считает, что клиенту можно предложить за баллы («can»); мы это запоминаем,
+# и при следующем запуске списываем баллы тем, кто с тех пор действительно купил.
 PTF = os.path.join(SC, 'data', 'live', 'points.json')
 PL = json.load(open(PTF, encoding='utf-8')) if os.path.exists(PTF) else None
-SNAPK = ('T', 'cur', 'nT', 'nL', 'tw', 'lw', 'P', 'spend', 'pw')
+SNAPK = ('T', 'cur', 'nT', 'nL', 'tw', 'lw')
 def pts_earn(rows, E_):
     """Начислить за закрытые концы месяцев, которых ещё нет в журнале. Возвращает журнал."""
     pl = PL or {'me': {}, 'pts': {}, 'log': {}}
@@ -76,26 +78,34 @@ def pts_earn(rows, E_):
         pl['pts'][mc] = p
         if done: pl['me'][mc] = done
     return pl
-def pts_spend(pl, snap_rows):
-    for mc, s in snap_rows.items():
-        if s.get('spend'):
-            pl['pts'][mc] = max(0, pl['pts'].get(mc, 0) - s['spend'])
-            pl['log'].setdefault(mc, []).append([str(MON), -s['spend'], ' '.join(s.get('pw') or [])])
+def pts_settle(pl, rows):
+    """Списать баллы тем, кому в прошлый запуск было что предложить и кто с тех пор купил (отгрузка от $50). Возвращает, скольким списали."""
+    of = pl.get('offers') or {}; day0 = of.get('day'); n = 0
+    pl['exc'] = {mc: d for mc, d in (pl.get('exc') or {}).items() if d >= str(today)}       # «извинение» действует до воскресенья
+    if not day0 or day0 >= str(today): return 0
+    gap = (today - dt.date.fromisoformat(day0)).days; by = {x['mc']: x for x in rows if x['mc']}
+    for mc, o in (of.get('v') or {}).items():
+        x = by.get(mc)
+        if not x or not o.get('cost') or x.get('ld') is None or x['ld'] > gap: continue        # с тех пор не покупал — баллы не тратим
+        if o['kind'] == 'lim' and not (x['lim'] and x['lim']['D'] > o['lim']): continue        # заказ поместился в лимит и без баллов
+        if pl['pts'].get(mc, 0) < o['cost']: continue
+        pl['pts'][mc] -= o['cost']; pl['log'].setdefault(mc, []).append([str(today), -o['cost'], 'купил: ' + o['t']]); n += 1
+        if o['kind'] == 'exc':
+            buy = today - dt.timedelta(days=x['ld']); pl['exc'][mc] = str(buy + dt.timedelta(days=6 - buy.weekday()))
+    return n
+def pts_save(pl):
     tmpf = PTF + '.tmp'; json.dump(pl, open(tmpf, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmpf, PTF)
+_started = PL is None
+E0 = export(); PL = pts_earn(E0['rows'], E0); _spent = pts_settle(PL, E0['rows'])
+embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
+embed('PEXC', json.dumps(PL['exc'], ensure_ascii=False, separators=(',', ':')))
+print('behaviour points:', sum(1 for v in PL['pts'].values() if v), 'cards with points;', _spent, 'cards spent since the last run' + ('; counted from scratch' if _started else ''))
 if not os.path.exists(WK):
-    E0 = export()
-    PL = pts_earn(E0['rows'], E0)
-    embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
     E0 = export()
     snap = {x['mc']: {k: x['lim'][k] for k in SNAPK}
             for x in E0['rows'] if x['mc'] and x['lim'] and not x['lim']['nt']}
     json.dump(snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
-    pts_spend(PL, snap)
-    print('week proposal saved:', os.path.basename(WK), len(snap), 'cards; behaviour points spent by', sum(1 for s in snap.values() if s.get('spend')), 'cards')
-elif PL is None:   # предложение недели уже есть (до баллов) — начисляем баллы, тратить начнём со следующего понедельника
-    E0 = export(); PL = pts_earn(E0['rows'], E0); pts_spend(PL, {})
-    print('behaviour points started:', sum(1 for v in PL['pts'].values() if v), 'cards with points')
-embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
+    print('week proposal saved:', os.path.basename(WK), len(snap), 'cards')
 embed('WEEKP', json.dumps(json.load(open(WK, encoding='utf-8')), ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/'))
 E = export(); R = E['rows']; H = E['H']
 _snap = json.load(open(WK, encoding='utf-8'))
@@ -103,9 +113,12 @@ _new = {x['mc']: {k: x['lim'][k] for k in SNAPK}
         for x in R if x['mc'] and x['lim'] and not x['lim']['nt'] and x['mc'] not in _snap}
 if _new:   # клиент, которого не было в понедельник (новый или сменилась главная карточка), — фиксируем с первого дня, где он появился
     _snap.update(_new); json.dump(_snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
-    pts_spend(PL, _new)
     embed('WEEKP', json.dumps(_snap, ensure_ascii=False, separators=(',', ':')).replace('</', '<' + chr(92) + '/'))
     print('week proposal: added', len(_new), 'cards'); E = export(); R = E['rows']
+# что можно предложить за баллы сегодня — запоминаем до следующего запуска (тогда и спишем тем, кто купил)
+PL['offers'] = {'day': str(today), 'v': {x['mc']: {k: v for k, v in x['lim']['can'].items() if k in ('kind', 'cost', 'lim', 'to', 't')}
+                                        for x in R if x['mc'] and x['lim'] and x['lim'].get('can') and x['lim']['can'].get('cost')}}
+pts_save(PL)
 RUG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
 DAY = f'{today.day} {RUG[today.month - 1]} {today.year}'
 COLW = ['красный', 'жёлтый', 'зелёный']; GL = ['✕', '!', '✓']
@@ -120,7 +133,7 @@ def term_new(l): return 'не проверяем' if l['nt'] else 'предоп�
 def cut(x):
     l = x['lim']
     if l['pre'] or l['nt']: return False
-    return l['nT'] < l['T0'] or (l['cur'] > 1 and l['nL'] is not None and l['nL'] < l['cur']) or (l['cur'] == 0 and l['nL'] is not None and l['D'] > l['nL'] and x['a'] > l['T0'])
+    return l['nT'] < l.get('T10', l['T0']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] < l['cur']) or (l['cur'] == 0 and l['nL'] is not None and l['D'] > l['nL'] and x['a'] > l['T0'])
 def raised(x):
     l = x['lim']
     return (l['T'] and l['nT'] > l['T']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] > l['cur'])
@@ -162,8 +175,8 @@ def limits_wb():
     w['A1'].font = Font(size=14, bold=True, color='1F3A5F')
     head = ['Код карточки 1С', 'Карточка 1С', 'Группа 1С (если срок/лимит на группе)', 'Менеджер', 'Цвет',
             'Срок сейчас, дн.', 'НОВЫЙ СРОК, дн.', 'Почему такой срок', 'Срок: что меняем',
-            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем', 'Баллы поведения (0–20): было → после этой недели']
-    widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18, 14]
+            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем', 'Баллы поведения (0–20) и что за них можно, если клиент хочет купить сейчас']
+    widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18, 44]
     for j, (h, wd) in enumerate(zip(head, widths), 1):
         c = w.cell(2, j, h); c.fill = HEAD; c.font = Font(color='FFFFFF', bold=True); c.alignment = MID; c.border = BOX
         w.column_dimensions[get_column_letter(j)].width = wd
@@ -176,7 +189,7 @@ def limits_wb():
         newL = 1 if l['pre'] or l['nL'] == 1 else l['nL'] if l['nL'] is not None else '—'
         vals = [x['mc'], x['mcn'], x['grp'] or '', x['m'] or '—', f"{GL[x['col']]} {COLW[x['col']]}",
                 term_now(l), 0 if l['pre'] else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc,
-                '' if l.get('P') is None else f"{l['P']} → {l['P'] - (l.get('spend') or 0)}" if l.get('spend') else l['P']]
+                '' if l.get('P') is None else f"{l['P']}. {l['can']['t']}" if l.get('can') else l['P']]
         for j, v in enumerate(vals, 1):
             c = w.cell(rr, j, v); c.border = BOX; c.alignment = MID if j in (1, 5, 6, 7) else WRAP
             if j in (10, 11) and isinstance(v, (int, float)): c.number_format = '"$"#,##0'
@@ -240,8 +253,8 @@ def caption():
     lines = [f'Профиль клиентов — неделя с {MON.day} {RUG[MON.month - 1]} {MON.year}',
              f'Сейчас: ✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}.', '',
              f'⚠ Зелёные, которые пошли не туда: {len(green_bad)}.',
-             f'✂ Сократить срок или лимит: {sum(bool(cut(x)) for x in R)}.',
-             f'⬆ Можно повысить срок или лимит: {len(ups)}.', '',
+             (f'✂ Срок или лимит ниже, чем сейчас в 1С: {sum(bool(cut(x)) for x in R)}.' if E.get('base') else f'✂ Сократить срок или лимит: {sum(bool(cut(x)) for x in R)}.'),
+             (f'⬆ Срок или лимит выше, чем сейчас в 1С: {len(ups)}.' if E.get('base') else f'⬆ Можно повысить срок или лимит: {len(ups)}.'), '',
              'Клиенты, с которыми надо работать, по менеджерам:',
              *[f'• {m} — {n}' for m, n in act.most_common()], '',
              'Менеджеры, откройте Excel и найдите своих клиентов (фильтр по столбцу «Менеджер»): '

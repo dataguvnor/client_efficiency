@@ -4,6 +4,7 @@
 2. score.py   — готовит данные по клиентам и собирает страницу «Профиль клиентов.html».
 3. weekly.py  — каждый день: Excel «Новые сроки и лимиты для 1С» для кнопки на странице; по понедельникам ещё письма менеджерам (Word)
    в папку «Понедельник», и бот отправляет Excel в Telegram.
+4. scores_page.py — страница «Баллы клиентов по дням, месяцам и годам.html» (балл по дням, месяцам, годам; объяснение по нажатию).
 Запускается задачей Windows «SamPlast client score refresh» каждый день в 06:00 или файлом «Обновить из 1С.bat».
 Если шаг не прошёл, старая страница остаётся как была, а причина пишется в refresh_log.txt.
 Старое приложение «Живой балл» (папки 1, 2, 4 и build_app.py) больше не обновляется."""
@@ -31,6 +32,9 @@ def main():
             return 1
         key = [l for l in (r.stdout or '').splitlines() if l.startswith(('pulled', 'reconciliation', 'scored', 'asof', 'week proposal', '1C file', 'weekly', 'telegram'))]
         log(f'ok {script} ({time.time() - t:.0f} s) ' + ' '.join(key)[:400])
+    # страница «Баллы клиентов по дням, месяцам и годам» — дополнительная: её ошибка не отменяет обновление
+    r = subprocess.run([sys.executable, 'scores_page.py'], cwd=HERE, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    log(('ok' if r.returncode == 0 else 'FAILED (не страшно, основная страница обновлена)') + ' scores_page.py ' + ((r.stdout or r.stderr).strip().splitlines() or [''])[0][:200])
     log(f'refresh finished in {time.time() - t0:.0f} s')
     return 0
 

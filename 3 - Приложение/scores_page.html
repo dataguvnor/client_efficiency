@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Баллы клиентов по дням, месяцам и годам — САМ ПЛАСТ</title>
+<style>
+  :root { --bg:#fff; --fg:#1b1f24; --mut:#5b6470; --line:#dfe3e8; --head:#1f3864; --g:#b7e1b0; --y:#ffe699; --r:#f4b6b0; --card:#f6f8fa; --acc:#1f5fbf; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 "Segoe UI", Arial, sans-serif; color:var(--fg); background:var(--bg); }
+  header { padding:12px 16px 8px; border-bottom:1px solid var(--line); }
+  h1 { font-size:19px; margin:0 0 2px; } .sub { color:var(--mut); font-size:13px; }
+  .bar { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; padding:10px 16px; border-bottom:1px solid var(--line); background:var(--card); }
+  .grp { display:flex; flex-direction:column; gap:3px; } .grp > span { font-size:12px; color:var(--mut); }
+  .seg { display:inline-flex; border:1px solid var(--head); border-radius:6px; overflow:hidden; }
+  .seg button { border:0; background:#fff; padding:6px 12px; font:inherit; cursor:pointer; color:var(--head); border-right:1px solid var(--head); }
+  .seg button:last-child { border-right:0; } .seg button.on { background:var(--head); color:#fff; font-weight:600; }
+  select, input[type=search] { font:inherit; padding:5px 8px; border:1px solid #b9c0c9; border-radius:6px; background:#fff; }
+  input[type=search] { width:210px; }
+  .chips { padding:8px 16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13px; }
+  .chip { padding:2px 9px; border-radius:10px; } .cg { background:var(--g); } .cy { background:var(--y); } .cr { background:var(--r); } .cb { background:#cfe0f7; }
+  #wrap { overflow:auto; height:calc(100vh - 215px); min-height:300px; border-top:1px solid var(--line); }
+  table { border-collapse:separate; border-spacing:0; font-size:13px; }
+  th, td { border-right:1px solid var(--line); border-bottom:1px solid var(--line); padding:3px 6px; white-space:nowrap; }
+  thead th { position:sticky; top:0; z-index:3; background:var(--head); color:#fff; font-weight:600; cursor:pointer; user-select:none; }
+  thead th.w { white-space:normal; min-width:78px; max-width:96px; line-height:1.15; }
+  thead th.srt::after { content:" ▼"; font-size:10px; } thead th.srt.asc::after { content:" ▲"; }
+  td.nm, th.nm { position:sticky; left:0; z-index:2; background:#fff; max-width:300px; min-width:220px; overflow:hidden; text-overflow:ellipsis; text-align:left; }
+  thead th.nm { z-index:4; background:var(--head); }
+  td.mg { color:var(--mut); max-width:150px; overflow:hidden; text-overflow:ellipsis; }
+  td.c { text-align:center; min-width:46px; cursor:pointer; font-variant-numeric:tabular-nums; }
+  td.c:hover { outline:2px solid var(--acc); outline-offset:-2px; } td.sel { outline:3px solid #000; outline-offset:-3px; }
+  td.g { background:var(--g); } td.y { background:var(--y); } td.r { background:var(--r); } td.e { cursor:default; background:#fafbfc; }
+  td.b0 { background:#fff; color:#9aa3ad; } td.b1 { background:#e3edfb; } td.b2 { background:#c5d9f6; } td.b3 { background:#9fc0ef; } td.b4 { background:#6fa0e6; color:#fff; font-weight:600; }
+  td.bpn { text-align:center; font-weight:600; }
+  td.ch { box-shadow: inset 0 0 0 2px #1f5fbf; font-weight:700; }
+  .tick { display:flex; align-items:center; gap:6px; padding:6px 10px; border:1px solid var(--head); border-radius:6px; background:#fff; cursor:pointer; font-weight:600; color:var(--head); }
+  .tick input { width:17px; height:17px; }
+  #panel { position:fixed; top:0; right:0; width:min(470px, 96vw); height:100vh; background:#fff; border-left:2px solid var(--head); box-shadow:-6px 0 18px rgba(0,0,0,.15); padding:14px 16px 30px; overflow:auto; display:none; z-index:10; }
+  #panel.on { display:block; } #panel h2 { font-size:17px; margin:0 30px 2px 0; } #panel h3 { font-size:14px; margin:16px 0 6px; }
+  #x { position:absolute; top:8px; right:10px; border:0; background:none; font-size:24px; cursor:pointer; line-height:1; }
+  .big { display:inline-block; font-size:26px; font-weight:700; padding:2px 12px; border-radius:8px; margin:6px 8px 4px 0; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:8px 0; }
+  .warn { background:#fdecea; border-color:#f0b4ad; }
+  .prt { display:grid; grid-template-columns:1fr auto; gap:2px 10px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .prt b { font-weight:600; } .prt small { grid-column:1 / -1; color:var(--mut); }
+  .meter { height:6px; background:#e6e9ed; border-radius:3px; grid-column:1 / -1; } .meter i { display:block; height:6px; background:var(--acc); border-radius:3px; }
+  .up { color:#0b6b00; font-weight:600; } .dn { color:#b3261e; font-weight:600; } ul { margin:4px 0; padding-left:18px; } li { margin:3px 0; }
+  .note { color:var(--mut); font-size:12px; }
+  details { padding:0 16px 8px; font-size:13px; } summary { cursor:pointer; color:var(--acc); padding:6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Баллы клиентов по дням, месяцам и годам</h1>
+  <div class="sub" id="asof"></div>
+</header>
+<div class="bar">
+  <div class="grp"><span>Как считать балл</span><div class="seg" id="segP"><button data-v="0">Без прибыли (как страница сейчас)</button><button data-v="1">С прибылью</button></div></div>
+  <div class="grp"><span>Период</span><div class="seg" id="segV"><button data-v="d">По дням</button><button data-v="m">По месяцам</button><button data-v="y">По годам</button></div></div>
+  <div class="grp"><span>Что в ячейках</span><div class="seg" id="segW"><button data-v="s">Балл 0–100</button><button data-v="b">Баллы поведения 0–20</button></div></div>
+  <div class="grp"><span>Допущение</span><label class="tick" title="Считаем, что баллы поведения копились с января 2024 и тратились, чтобы клиент не стал красным из-за опоздания или лимита"><input type="checkbox" id="fX"> Баллы поведения с января 2024 («второй шанс»)</label></div>
+  <div class="grp"><span>Год (для месяцев)</span><select id="fY"></select></div>
+  <div class="grp"><span>Клиенты</span><select id="fA"><option value="now">оцениваются сейчас</option><option value="all">все, у кого был балл</option><option value="off">сейчас без балла (год без покупок)</option></select></div>
+  <div class="grp"><span>Цвет сейчас</span><select id="fC"><option value="">все</option><option value="2">зелёные</option><option value="1">жёлтые</option><option value="0">красные</option></select></div>
+  <div class="grp"><span>Менеджер</span><select id="fM"></select></div>
+  <div class="grp"><span>Поиск клиента</span><input type="search" id="fQ" placeholder="название или код 1С"></div>
+</div>
+<div class="chips" id="chips"></div>
+<details><summary>Как читать эту страницу</summary><div id="howto"></div></details>
+<div id="wrap"><table id="t"></table></div>
+<div id="panel"><button id="x" title="Закрыть">×</button><div id="pc"></div></div>
+<script>
+const H = /*DATA*/null;
+if (!H) { document.body.innerHTML = '<p style="padding:20px">Это заготовка без данных. Страницу собирает <b>python scores_page.py</b> — файл «Баллы клиентов по дням, месяцам и годам.html» в главной папке.</p>'; throw new Error('no data'); }
+const $ = id => document.getElementById(id), S = H.S, CL = H.clients, M = H.months, N = M.length, NC = N - (H.partial ? 1 : 0);   // NC — закрытых месяцев
+const RU = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'], RUF = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const COLW = ['красный', 'жёлтый', 'зелёный'], COLC = ['r', 'y', 'g'], PARTS = ['Платит быстро', 'Приносит прибыль', 'Растёт', 'Покупает регулярно', 'Возвращает тару'];
+const mlab = i => RU[+M[i].slice(5) - 1] + ' ' + M[i].slice(2, 4), mfull = i => 'конец ' + RUF[+M[i].slice(5) - 1] + ' ' + M[i].slice(0, 4);
+const dlab = d => +d.slice(8) + ' ' + RU[+d.slice(5, 7) - 1], dfull = d => +d.slice(8) + ' ' + RUF[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4);
+const usd = x => '$' + Math.round(x).toLocaleString('ru-RU').replace(/ /g, ' '), nf = x => (Math.round(x * 10) / 10).toLocaleString('ru-RU');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const st = { p: 0, v: 'm', w: 's', y: '', a: 'now', c: '', m: '', q: '', sort: 'now', asc: false, sel: null, x: false };   // x — галочка «второй шанс»
+// ---------- «Второй шанс» (галочка): допущение — баллы поведения копятся с января 2024 (+5 за конец месяца с баллом от 80, не больше 20)
+// и тратятся, когда на конец месяца клиент «всегда красный» из-за опоздания или лимита: 10 — опоздание до 10 дн.; 20 — срок +20% покрывает опоздание;
+// 20 — лимит +20% покрывает долг. Тогда в этом месяце клиент не «всегда красный»: балл и цвет — по частям. Долг старше 180 дней баллами не закрыть.
+function colorOf(score, prev) { let g = S.green, r = S.red; const b = +S.buf || 0;
+  if (prev === 2) { g -= b; r -= b; } else if (prev === 1) { g += b; r -= b; } else if (prev === 0) { g += b; r += b; }
+  return score >= g ? 2 : score >= r ? 1 : 0; }
+function chance(c, v, x, bal) {             // что можно закрыть баллами: {cost, clear (биты флагов), t} или null
+  if (!v || !(v[4] & 6) || (v[4] & 1)) return null;
+  let cost = 0, clear = 0; const t = [];
+  if (v[4] & 2) { const od = x[0] - c.tm, t2 = Math.floor(c.tm * (1 + S.ptsUp / 100));
+    if (od <= S.ptsExcDays && bal >= S.ptsExc) { cost += S.ptsExc; clear |= 2; t.push(`опоздание на ${od} дн. — «извинение» за ${S.ptsExc} баллов`); }
+    else if (od > S.ptsExcDays && x[0] <= t2 && bal >= S.ptsBig) { cost += S.ptsBig; clear |= 2; t.push(`опоздание на ${od} дн. — срок +${S.ptsUp}% (${c.tm} → ${t2} дн.) за ${S.ptsBig} баллов`); }
+    else return null; }
+  if (v[4] & 4) { const D = Math.max(0, x[1] - x[2]), l2 = Math.floor(c.lm * (1 + S.ptsUp / 100) / 100) * 100;
+    if (c.lm > 1 && D <= l2 && bal - cost >= S.ptsBig) { cost += S.ptsBig; clear |= 4; t.push(`долг ${usd(D)} больше лимита ${usd(c.lm)} — лимит +${S.ptsUp}% за ${S.ptsBig} баллов`); }
+    else return null; }
+  return { cost, clear, t: t.join('; ') };
+}
+function buildX(noSpend) {
+  CL.forEach(c => { let bal = 0; const prev = [null, null], sx = c.sx = { bp: [], v: [[], []], dv: [[], []], used: [] };
+    const put = (src, p, ch, prevCol) => { if (!src) return null; const fl = ch ? src[4] & ~ch.clear : src[4], sc = fl ? Math.min(src[3], S.red - 1) : src[3];
+      return [sc, fl ? 0 : colorOf(sc, prevCol), src[2], src[3], fl, src[5], src[6], ch ? ch.t : null, ch ? src[0] : null]; };
+    for (let i = 0; i < N; i++) { const closed = i < NC, ch = noSpend ? null : chance(c, c.v[0][i], c.inp[i], bal);
+      if (ch && closed) bal -= ch.cost;                               // незакрытый месяц («сегодня») баллы не списывает — только показывает, что можно
+      for (const p of [0, 1]) { const v = sx.v[p][i] = put(c.v[p][i], p, ch, prev[p]); prev[p] = v ? v[1] : null; }
+      if (closed && sx.v[0][i] && Math.floor(sx.v[0][i][0]) >= S.ptsMin) bal = Math.min(S.ptsCap, bal + S.ptsAdd);
+      sx.bp[i] = closed ? bal : null; sx.used[i] = ch && closed ? ch : null; }
+    H.days.forEach((d, j) => { const ch = noSpend ? null : chance(c, c.dv[0][j], c.dinp[j], bal), im = M.indexOf(d.slice(0, 7)) - 1;
+      for (const p of [0, 1]) sx.dv[p][j] = put(c.dv[p][j], p, ch, im >= 0 && sx.v[p][im] ? sx.v[p][im][1] : null); }); });
+}
+const bpArr = c => st.x ? c.sx.bp : c.bp, bpNow = c => bpArr(c)[NC - 1];
+// Точка во времени: {t:'m', i} — конец месяца i; {t:'d', i} — день i из дневника.
+const val = (c, pt) => { const s = st.x ? c.sx : c; return pt.t === 'm' ? s.v[st.p][pt.i] : s.dv[st.p][pt.i]; };
+const inp = (c, pt) => pt.t === 'm' ? c.inp[pt.i] : c.dinp[pt.i];
+const cnt = pt => pt.t === 'm' ? H.cnt[pt.i] : H.cntD[pt.i];
+const bpAt = (c, pt) => pt.t === 'm' && pt.i < NC ? bpArr(c)[pt.i] : bpNow(c);                  // баллы поведения: на конец месяца; для дней — на последний закрытый месяц
+const plab = pt => pt.t === 'm' ? mlab(pt.i) : dlab(H.days[pt.i]), pfull = pt => pt.t === 'm' ? mfull(pt.i) : dfull(H.days[pt.i]);
+const TODAY = H.days.length ? { t: 'd', i: H.days.length - 1 } : { t: 'm', i: N - 1 };   // «сейчас» — последний день дневника
+function columns() {
+  if (st.v === 'd') return H.days.map((d, i) => ({ t: 'd', i, lab: dlab(d) }));
+  if (st.v === 'y') { const ys = [...new Set(M.slice(0, NC).map(m => m.slice(0, 4)))];
+    return ys.map(y => { let i = -1; for (let j = 0; j < NC; j++) if (M[j].slice(0, 4) === y) i = j; return { t: 'm', i, lab: y + (M[i].slice(5) === '12' ? '' : ' (' + RU[+M[i].slice(5) - 1] + ')') }; }); }
+  const out = []; for (let i = 0; i < NC; i++) if (!st.y || M[i].slice(0, 4) === st.y) out.push({ t: 'm', i, lab: mlab(i) }); return out;
+}
+function prevOf(c, pt, cols) {             // с чем сравнивать: предыдущая колонка этого вида, где у клиента есть балл; для первого дня — последний конец месяца
+  const j = cols.findIndex(x => x.t === pt.t && x.i === pt.i);
+  for (let q = j - 1; q >= 0; q--) if (val(c, cols[q])) return cols[q];
+  if (pt.t === 'd') { for (let i = NC - 1; i >= 0; i--) if (c.v[st.p][i]) return { t: 'm', i }; return null; }
+  if (st.v === 'm') { for (let i = pt.i - 1; i >= 0; i--) if (c.v[st.p][i]) return { t: 'm', i }; }
+  return null;
+}
+function rows() {
+  const q = st.q.trim().toLowerCase();
+  return CL.map((c, k) => k).filter(k => { const c = CL[k], now = val(c, TODAY), ever = c.v[0].some(x => x);
+    if (!ever) return false;
+    if (st.a === 'now' && !now) return false; if (st.a === 'off' && now) return false;
+    if (st.c !== '' && (!now || now[1] !== +st.c)) return false;
+    if (st.m && c.m !== st.m) return false;
+    return !q || c.n.toLowerCase().includes(q) || c.mc.includes(q); });
+}
+function draw() {
+  const cols = columns(), ks = rows(), key = st.sort;
+  const cv = (c, pt) => st.w === 'b' ? bpAt(c, pt) : (val(c, pt) || [null])[0];
+  const f = key === 'name' ? k => CL[k].n.toLowerCase() : key === 'bp' ? k => bpNow(CL[k]) ?? -1 : key === 'now' ? k => (val(CL[k], TODAY) || [-1])[0]
+    : k => { const pt = cols[+key]; const x = pt ? cv(CL[k], pt) : null; return x === null || x === undefined ? -1 : x; };
+  ks.sort((a, b) => { const x = f(a), y = f(b); return (x < y ? -1 : x > y ? 1 : CL[a].n.localeCompare(CL[b].n)) * (st.asc ? 1 : -1); });
+  const th = (k, t, cls = '') => `<th class="${cls}${st.sort === String(k) ? ' srt' + (st.asc ? ' asc' : '') : ''}" data-s="${k}">${t}</th>`;
+  let h = '<thead><tr>' + th('name', 'Клиент', 'nm') + '<th>Менеджер</th>' + th('bp', 'Баллы поведения сейчас', 'w') + th('now', 'Балл сейчас', 'w') + cols.map((c, j) => th(j, c.lab)).join('') + '</tr></thead><tbody>';
+  for (const k of ks) { const c = CL[k], now = val(c, TODAY), b = bpNow(c);
+    h += `<tr><td class="nm" title="${esc(c.n)} · ${c.mc}">${esc(c.n)}</td><td class="mg">${esc(c.m)}</td><td class="bpn b${b ? Math.min(4, b / 5) : 0}">${b ?? ''}</td>` +
+      (now ? `<td class="c ${COLC[now[1]]}${now[7] ? ' ch' : ''}" data-k="${k}" data-t="${TODAY.t}" data-i="${TODAY.i}" title="${COLW[now[1]]}"><b>${Math.floor(now[0])}</b></td>` : '<td class="c e"></td>');
+    for (const pt of cols) { const v = val(c, pt), sel = st.sel && st.sel.k === k && st.sel.t === pt.t && st.sel.i === pt.i ? ' sel' : '';
+      if (!v) { h += '<td class="c e"></td>'; continue; }
+      if (st.w === 'b') { const x = bpAt(c, pt); h += x === null ? `<td class="c e" title="Баллы поведения считаются с января 2026"></td>` : `<td class="c b${Math.min(4, x / 5)}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}">${x}</td>`; }
+      else h += `<td class="c ${COLC[v[1]]}${v[7] ? ' ch' : ''}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}" title="${COLW[v[1]]}${v[7] ? ' · второй шанс: ' + esc(v[7]) : ''}">${Math.floor(v[0])}</td>`; }
+    h += '</tr>'; }
+  $('t').innerHTML = h + '</tbody>';
+  const n = [0, 0, 0]; let bsum = 0, b20 = 0; ks.forEach(k => { const v = val(CL[k], TODAY); if (v) n[v[1]]++; const b = bpNow(CL[k]) || 0; bsum += b > 0; b20 += b === S.ptsCap; });
+  $('chips').innerHTML = `<b>В таблице ${ks.length} клиентов.</b> Сейчас: <span class="chip cg">✓ зелёных ${n[2]}</span><span class="chip cy">! жёлтых ${n[1]}</span><span class="chip cr">✕ красных ${n[0]}</span>` +
+    `<span class="chip cb">с баллами поведения ${bsum}, из них с полными ${S.ptsCap} — ${b20}</span><span class="note">Нажмите на любую ячейку — объяснение балла и что изменилось. Нажмите на заголовок — сортировка.</span>` + (st.x ? xNote(ks) : '');
+  document.querySelectorAll('.seg').forEach(s => s.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(st[{ segP: 'p', segV: 'v', segW: 'w' }[s.id]]))));
+  $('fY').disabled = st.v !== 'm';
+}
+function xNote(ks) { let n = 0, m = 0, pts = 0; ks.forEach(k => { const u = CL[k].sx.used.filter(Boolean); if (u.length) { m++; n += u.length; u.forEach(z => pts += z.cost); } });
+  return `<div class="box" style="flex-basis:100%;margin:4px 0 0"><b>Включено допущение «второй шанс».</b> Считаем, что баллы поведения копились с января 2024 (а не с января 2026) и тратились, когда клиент на конец месяца опаздывал или не проходил в лимит: тогда он не «всегда красный», балл и цвет — по частям. Ячейки в синей рамке — месяцы, где баллы потрачены: <b>${n} раз у ${m} клиентов, ${pts} баллов</b>. Это расчёт «что было бы», а не то, что было.</div>`; }
+// ---------- объяснение ----------
+function maxOf(c) { return H.mx[st.p][c.ht ? 'ht' : 'no']; }
+function partText(c, j, v, x, pt) {
+  const [a, d, tr, ta, x6, y6, ac, sp] = x;
+  if (j === 0) return d - tr <= 100 ? 'Неоплаченных отгрузок нет (долг до $100 не считаем).' : `Самая старая неоплаченная отгрузка ждёт ${a} дн. До ${S.payFull} дн. — все баллы, ${S.payZero} дн. и больше — ноль.`;
+  if (j === 1) return `Место по прибыли за 12 месяцев: ${Math.round(v[5])} из ${cnt(pt)} клиентов. Первое место — все баллы, последнее — ноль.`;
+  if (j === 2) return y6 > 0 ? `За 6 месяцев купил ${Math.round(100 * x6 / y6)}% от тех же месяцев год назад. От ${S.gFull}% — все баллы, ${S.gZero}% и ниже — ноль.`
+    : x6 > 0 ? 'Год назад в эти месяцы не покупал (новый клиент) — три четверти баллов.' : 'Покупок за 6 месяцев нет ни сейчас, ни год назад — половина баллов.';
+  if (j === 3) return `Покупал в ${ac} из ${sp} последних месяцев.`;
+  return tr > 100 ? `Не вернул тару на ${usd(tr)}; самая старая ждёт ${ta} дн. До ${S.taraFull} дн. — все баллы, ${S.taraZero} и больше — ноль.` : 'Вся тара возвращена.';
+}
+function forced(c, v, x) {
+  const out = [], [a, d, tr, , , , , , o180] = x, D = Math.max(0, d - tr);
+  if (v[4] & 1) out.push(`долг старше ${S.stuckDays} дней — ${usd(o180)} (больше ${usd(S.minUsd)})`);
+  if (v[4] & 2) out.push(`отгрузка ждёт оплаты ${a} дн., а срок — ${c.tm} дн.`);
+  if (v[4] & 4) out.push(c.lm === 1 ? `в 1С только предоплата, а долг ${usd(D)}` : `долг ${usd(D)} больше лимита из 1С ${usd(c.lm)}`);
+  return out;
+}
+function whyChanged(c, pt, pv) {
+  const v = val(c, pt), x = inp(c, pt), v0 = val(c, pv), x0 = inp(c, pv), mx = maxOf(c), out = [];
+  const pct = z => z[5] > 0 ? Math.round(100 * z[4] / z[5]) + '%' : 'нет базы';
+  const cause = [`ждёт оплаты ${x[0]} дн., было ${x0[0]}`, `место по прибыли ${Math.round(v[5])} из ${cnt(pt)}, было ${Math.round(v0[5])} из ${cnt(pv)}`,
+    `покупки за 6 мес. к прошлому году: ${pct(x)}, было ${pct(x0)}`, `покупал в ${x[6]} из ${x[7]} мес., было в ${x0[6]} из ${x0[7]}`, `тара ждёт ${x[3]} дн., было ${x0[3]}`];
+  const ds = [0, 1, 2, 3, 4].filter(j => mx[j] > 0).map(j => [(v[2][j] || 0) - (v0[2][j] || 0), j]).filter(z => Math.abs(z[0]) >= 0.5).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]));
+  ds.forEach(([dl, j]) => out.push(`<span class="${dl > 0 ? 'up' : 'dn'}">${dl > 0 ? '▲ +' : '▼ −'}${nf(Math.abs(dl))}</span> <b>${PARTS[j]}</b>: ${cause[j]}.`));
+  const f = forced(c, v, x), f0 = forced(c, v0, x0);
+  if (f.length && !f0.length) out.unshift(`<span class="dn">▼ Стал «всегда красный»</span>: ${f.join('; ')}. Балл не может быть выше ${S.red - 1} (по частям было бы ${Math.floor(v[3])}).`);
+  if (!f.length && f0.length) out.unshift(`<span class="up">▲ Больше не «всегда красный»</span>: было — ${f0.join('; ')}.`);
+  if (f.length && f0.length && !ds.length) out.push('Остаётся «всегда красным» — балл ограничен ' + (S.red - 1) + '.');
+  return out;
+}
+function explain(k, pt) {
+  const c = CL[k], v = val(c, pt), x = inp(c, pt), mx = maxOf(c), cols = columns(), pv = prevOf(c, pt, cols), b = bpAt(c, pt);
+  let h = `<h2>${esc(c.n)}</h2><div class="sub">${esc(c.m)}${c.m ? ' · ' : ''}код 1С ${c.mc} · ${pfull(pt)} · ${st.p ? 'с прибылью' : 'без прибыли'}</div>`;
+  h += `<div class="box"><b>Баллы поведения: ${b === null ? '—' : b + ' из ' + S.ptsCap}</b><br><span class="note">` + (b === null ? 'Считаются с января 2026.'
+    : `+${S.ptsAdd} за каждый конец месяца ${st.x ? 'с января 2024 (допущение)' : '2026 года'} с баллом от ${S.ptsMin} (без прибыли), не больше ${S.ptsCap}. ` + bpHist(c, pt) + (st.x ? xSpent(c, pt) : '')) +
+    ' Тратятся, только когда клиент опаздывает или не проходит в лимит и хочет купить: 10 — опоздание до 10 дней, 20 — срок или лимит +20%.</span></div>';
+  h += `<span class="big ${COLC[v[1]]}" style="background:var(--${COLC[v[1]]})">${Math.floor(v[0])}</span> из 100 · <b>${COLW[v[1]]}</b>`;
+  if (v[7]) h += `<div class="box" style="border-color:#1f5fbf"><b>Второй шанс${pt.t === 'm' && pt.i < NC ? '' : ' (можно использовать)'}:</b> ${esc(v[7])}. Без баллов поведения клиент был бы «всегда красным» с баллом ${Math.floor(v[8])}.</div>`;
+  const f = forced(c, v, x);
+  if (f.length) h += `<div class="box warn"><b>Всегда красный:</b> ${f.join('; ')}. Поэтому балл не выше ${S.red - 1}; по частям было бы ${Math.floor(v[3])}.` +
+    (pt.t === 'm' && pt.i < NC - 1 ? '<br><span class="note">Срок и лимит для всех месяцев одни: срок — базовый, лимит — из 1С на сегодня.</span>' : '') + '</div>';
+  else { const plain = v[0] >= S.green ? 2 : v[0] >= S.red ? 1 : 0;
+    if (plain !== v[1]) h += `<div class="box"><span class="note">Цвет держится за счёт буфера ${S.buf} баллов: чтобы сменить цвет, балл должен уйти за черту (${S.green} и ${S.red}) на ${S.buf}. В прошлый раз клиент был «${COLW[v[1]]}».</span></div>`; }
+  h += '<h3>Из чего сложился балл</h3>';
+  [0, 1, 2, 3, 4].forEach(j => { if (!(mx[j] > 0) || v[2][j] === null) return;
+    h += `<div class="prt"><b>${PARTS[j]}</b><span>${nf(v[2][j])} из ${nf(mx[j])}</span><div class="meter"><i style="width:${Math.max(0, Math.min(100, 100 * v[2][j] / mx[j]))}%"></i></div><small>${partText(c, j, v, x, pt)}</small></div>`; });
+  if (!c.ht) h += '<div class="note" style="margin-top:4px">У клиента нет тары — её баллы добавлены к «Платит быстро».</div>';
+  if (v[6]) h += `<div class="box"><b>Сигнал «пошёл не туда»:</b> ${esc(v[6])}.</div>`;
+  h += '<h3>Что изменилось</h3>';
+  if (!pv) h += '<div class="note">Это первая оценка клиента в таблице — сравнивать не с чем.</div>';
+  else { const v0 = val(c, pv), d = Math.floor(v[0]) - Math.floor(v0[0]), w = whyChanged(c, pt, pv);
+    h += `<div>Было (${pfull(pv)}): <b>${Math.floor(v0[0])}</b>, ${COLW[v0[1]]}. Стало: <b>${Math.floor(v[0])}</b>, ${COLW[v[1]]} — ` +
+      (d ? `<span class="${d > 0 ? 'up' : 'dn'}">${d > 0 ? 'вырос на ' : 'упал на '}${Math.abs(d)}</span>.` : 'без изменений.') + '</div>' +
+      (w.length ? '<ul>' + w.map(s => '<li>' + s + '</li>').join('') + '</ul>' : '<div class="note">Части балла не изменились.</div>'); }
+  h += `<h3>Числа клиента на эту дату</h3><div class="note">Долг ${usd(x[1])}${x[2] > 100 ? ', из него за тару ' + usd(x[2]) : ''} · срок ${c.nt ? 'не проверяем' : c.tm ? c.tm + ' дн.' : 'не задан'} · лимит в 1С сейчас ${c.nt ? 'не проверяем' : c.lm === 1 ? 'предоплата' : c.lm ? usd(c.lm) : 'не задан'}</div>`;
+  $('pc').innerHTML = h.replace(/\.\./g, '.'); $('panel').classList.add('on');
+}
+function xSpent(c, pt) { const last = pt.t === 'm' ? Math.min(pt.i, NC - 1) : NC - 1, out = [];
+  for (let i = 0; i <= last; i++) if (c.sx.used[i]) out.push(`${mlab(i)} (−${c.sx.used[i].cost})`);
+  return out.length ? ' Потрачены: ' + out.join(', ') + '.' : ' Ни разу не тратились.'; }
+function bpHist(c, pt) {                   // как накопились баллы поведения к этой дате
+  const last = pt.t === 'm' ? pt.i : NC - 1, got = []; let prev = 0;
+  for (let i = 0; i <= last; i++) { const b = bpArr(c)[i]; if (b === null) continue; if (b > prev) got.push(mlab(i)); prev = b; }
+  return got.length ? 'Получены за: ' + got.join(', ') + '.' : 'Пока ни одного конца месяца с баллом от ' + S.ptsMin + '.';
+}
+// ---------- события ----------
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { st[{ segP: 'p', segV: 'v', segW: 'w' }[b.parentNode.id]] = b.parentNode.id === 'segP' ? +b.dataset.v : b.dataset.v;
+  if (b.parentNode.id === 'segV') { st.sort = 'now'; st.asc = false; st.sel = null; $('panel').classList.remove('on'); } draw(); if (st.sel) explain(st.sel.k, st.sel); });
+$('fX').onchange = e => { st.x = e.target.checked; if (st.x) buildX(); draw(); if (st.sel) explain(st.sel.k, st.sel); };
+[['fY', 'y'], ['fA', 'a'], ['fC', 'c'], ['fM', 'm']].forEach(([id, f]) => $(id).onchange = e => { st[f] = e.target.value; draw(); });
+$('fQ').oninput = e => { st.q = e.target.value; draw(); };
+$('t').onclick = e => { const th = e.target.closest('th[data-s]'), td = e.target.closest('td[data-k]');
+  if (th) { const s = th.dataset.s; if (st.sort === s) st.asc = !st.asc; else { st.sort = s; st.asc = s === 'name'; } draw(); }
+  else if (td) { st.sel = { k: +td.dataset.k, t: td.dataset.t, i: +td.dataset.i }; document.querySelectorAll('td.sel').forEach(x => x.classList.remove('sel')); td.classList.add('sel'); explain(st.sel.k, st.sel); } };
+$('x').onclick = () => { $('panel').classList.remove('on'); st.sel = null; document.querySelectorAll('td.sel').forEach(x => x.classList.remove('sel')); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('x').onclick(); });
+$('fY').innerHTML = '<option value="">все годы</option>' + [...new Set(M.slice(0, NC).map(m => m.slice(0, 4)))].map(y => `<option>${y}</option>`).join('');
+$('fM').innerHTML = '<option value="">все</option>' + [...new Set(CL.map(c => c.m).filter(Boolean))].sort().map(m => `<option>${esc(m)}</option>`).join('');
+$('asof').textContent = `САМ ПЛАСТ · данные 1С на ${dfull(H.asof.slice(0, 10))}, ${H.asof.slice(11, 16)} · месяцы: ${mlab(0)} – ${mlab(NC - 1)} · дни: ${H.days.length ? dlab(H.days[0]) + ' – ' + dlab(H.days[H.days.length - 1]) + ' (' + H.days.length + ')' : 'нет'}`;
+$('howto').innerHTML = `<ul>
+<li><b>Ячейка</b> — балл клиента из 100 (округлён вниз), заливка — его цвет: зелёный от ${S.green}, красный ниже ${S.red}, между ними жёлтый. Пустая ячейка — клиент тогда не оценивался (12 месяцев без покупок или ещё не клиент).</li>
+<li><b>Без прибыли / С прибылью</b> — два способа считать балл. Страница «Профиль клиентов» сейчас считает без прибыли.</li>
+<li><b>По дням</b> — балл на каждое утро; дни копятся с 7 декабря 2026 (хранится 90 дней). <b>По месяцам</b> — на конец каждого месяца. <b>По годам</b> — на конец года (текущий год — на конец последнего закрытого месяца).</li>
+<li><b>Баллы поведения</b> (0–${S.ptsCap}) — отдельный счёт: +${S.ptsAdd} за каждый конец месяца 2026 года с баллом от ${S.ptsMin}. Здесь показано, сколько накоплено по правилу; траты (когда появятся) — в карточке клиента на странице «Профиль клиентов».</li>
+<li><b>Галочка «Баллы поведения с января 2024 (второй шанс)»</b> — расчёт «что было бы»: баллы копятся с января 2024 и тратятся, когда клиент на конец месяца опаздывает или не проходит в лимит (10 — опоздание до ${S.ptsExcDays} дней, 20 — срок или лимит +${S.ptsUp}%). В такие месяцы клиент не «всегда красный». Ячейки в синей рамке — где баллы потрачены. Долг старше ${S.stuckDays} дней баллами не закрывается.</li>
+<li>Все прошлые месяцы пересчитаны сегодняшними правилами. «Ждёт дольше срока» и «долг больше лимита» для прошлых месяцев проверены по одному сроку (базовый — как на главной странице) и лимиту из 1С на сегодня.</li></ul>`;
+draw();
+</script>
+</body>
+</html>
