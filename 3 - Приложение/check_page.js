@@ -4,7 +4,7 @@ const html = fs.readFileSync(process.argv[2], 'utf8');
 const script = html.split('<script>')[1].split('</script>')[0];
 const el = () => ({ innerHTML: '', textContent: '', style: {}, dataset: {}, classList: { toggle() {} }, addEventListener() {}, set onclick(f) {}, focus() {}, setSelectionRange() {} });
 global.document = { querySelectorAll: () => [], getElementById: id => ['src', 'main', 'theme', 'tip', 'tabs', 'rulesBtn', 'xlBtn', 'hb', 'howto'].includes(id) ? el() : null, documentElement: { dataset: {} }, createElement: el };
-global.localStorage = { getItem: () => null, setItem() {} };
+global.localStorage = { getItem: () => process.env.SVET_SETTINGS || null, setItem() {} };   // SVET_SETTINGS — настройки для проверки (например {"useProfit":1})
 global.window = { scrollTo() {}, addEventListener() {} }; global.innerWidth = 1200;
 global.location = { hash: '' }; global.history = { back() {} };
 const out = new Function(script + '\n;return {RES, TAB, FC, ADV, CL, N, NOW, LAST, S, fpick, rolling, table, predict};')();

@@ -1,19 +1,23 @@
 # -*- coding: utf-8 -*-
 """Проверка страницы «Профиль клиентов.html»: считает те же правила заново на Python (настройки по умолчанию)
 и сравнивает каждый месяц каждого клиента с тем, что посчитала страница (её скрипт запускается в Node через check_page.js).
-Запуск: python check_page.py   →   должно быть: worst score diff ≤ 0.01, colour differences 0, signal-count differences 0."""
+Запуск: python check_page.py [--profit]   (--profit — с прибылью в балле)   →   должно быть: worst score diff ≤ 0.01, colour differences 0, signal-count differences 0."""
 import json, re, sys, io, os, statistics, subprocess, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
-page = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), 'Профиль клиентов.html')
+PROFIT = '--profit' in sys.argv; ARGS = [a for a in sys.argv[1:] if a != '--profit']
+page = ARGS[0] if ARGS else os.path.join(os.path.dirname(HERE), 'Профиль клиентов.html')
 js_out = os.path.join(tempfile.gettempdir(), 'svetofor_check.json')
-r = subprocess.run(['node', os.path.join(HERE, 'check_page.js'), page, js_out], capture_output=True, text=True, encoding='utf-8')
+r = subprocess.run(['node', os.path.join(HERE, 'check_page.js'), page, js_out], capture_output=True, text=True, encoding='utf-8',
+                   env=dict(os.environ, SVET_SETTINGS=json.dumps({'useProfit': 1}) if PROFIT else ''))
 if r.returncode: sys.exit('node failed: ' + r.stderr[-800:])
 print(r.stdout.strip())
 h = io.open(page, encoding='utf-8').read()
 D = json.loads(re.search(r'const DATA = (.*?);\n', h, re.S).group(1))
 J = json.load(io.open(js_out, encoding='utf-8'))
 S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0)
+if PROFIT: S['useProfit'] = 1
+wE = S['wE'] if S['useProfit'] else 0   # прибыль выключена — её вес 0, остальное растягиваем до 100
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 def v(c, i): return {f: c[f][i] for f in FL}
@@ -33,11 +37,11 @@ for i in range(N):
         x = v(CL[k], i)
         ht = CL[k]['ht']
         pay = (S['wP'] + (0 if ht else S['wT'])) * (1 - lin(x['a'], S['payFull'], S['payZero']))
-        prof = S['wE'] * ((n - pos[k]) / (n - 1) if n > 1 else 1)
+        prof = wE * ((n - pos[k]) / (n - 1) if n > 1 else 1)
         grow = S['wG'] * lin(100 * x['x6'] / x['y6'], S['gZero'], S['gFull']) if x['y6'] > 0 else S['wG'] * (0.75 if x['x6'] > 0 else 0.5)
         reg = S['wR'] * min(1, x['ac'] / x['sp'])
         tara = S['wT'] * ((1 - lin(x['ta'], S['taraFull'], S['taraZero'])) if x['tr'] > 100 else 1) if ht else 0
-        raw = pay + prof + grow + reg + tara
+        raw = (pay + prof + grow + reg + tara) * 100 / (S['wP'] + wE + S['wG'] + S['wR'] + S['wT'])
         c = CL[k]; late = c['tm'] > 0 and not c['nt'] and x['a'] > c['tm'] + S['termPlus']   # срок из 1С просрочен
         dl = x['d'] - x['tr']; over = not c['nt'] and (dl > c['lm'] if c['lm'] > 1 else c['lm'] == 1 and dl > 100)   # долг сверх лимита из 1С
         stuck = x['o'][BR.index(S['stuckDays'])] >= S['minUsd'] or late or over
