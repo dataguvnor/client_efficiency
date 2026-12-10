@@ -593,7 +593,7 @@ function cardView(k) {
       `За 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад — <b>${Math.round(g6)}%</b>.`,
     `Покупки в <b>${v.ac} мес. из ${v.sp}</b>${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес.)' : ''}.`,
     v.tr > 100 ? `Должен за тару (ящики) <b>${usd(v.tr)}</b>; самая старая тара не возвращается <b>${v.ta} дн.</b>` : 'Долга за тару нет.'];
-  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button><button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button></div>
+  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button><button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Вежливое письмо клиенту от менеджера: благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word)</button></div>
   <div style="display:flex;gap:18px;align-items:center;margin:14px 0 4px;flex-wrap:wrap"><div>${badge(r.col[i], r.sc[i], 1)}</div>
     <div><h1>${esc(c.n)}</h1><div class="sub">${esc(c.m || 'менеджер не указан')} · данные на ${mdate(i)}</div></div></div>
   ${r.over[i] && !r.late[i] && !r.stuck[i] ? `<div class="card warn">${c.lm === 1 ? 'В 1С у клиента только предоплата' : 'Лимит долга в 1С — ' + usd(c.lm)}, а долг без тары ${usd(v.d - v.tr)}. Поэтому клиент красный (без этого правила балл был бы ${bal(r.raw[i])}).</div>` : ''}
@@ -806,6 +806,7 @@ function wire() {
   if ($('q')) $('q').oninput = e => { st.q = e.target.value; const p = e.target.selectionStart; render(); $('q').focus(); $('q').setSelectionRange(p, p); };
   if ($('csv')) $('csv').onclick = csv;
   if ($('letter')) $('letter').onclick = () => letter(st.client);
+  if ($('letterC')) $('letterC').onclick = () => letterClient(st.client);
   if ($('back')) $('back').onclick = () => { st.client = -1; st.tab = st.from; render(); };
   if ($('testT')) $('testT').onchange = e => { st.testT = +e.target.value; render(); };
   if ($('reset')) $('reset').onclick = () => { S = Object.assign({}, DEF); save(); };
@@ -843,6 +844,40 @@ function reasons(k, i = NOW) {
   out.push(...r.sig[i]);
   if (v.tr > 100 && v.ta > S.taraFull) out.push(`не возвращает тару: ${usd(v.tr)}, самая старая ${v.ta} дн.`);
   return out;
+}
+// Письмо клиенту: файл Word (.doc) — вежливое письмо от менеджера. Внутренние слова (балл, цвет, сигнал) клиенту не пишем:
+// только факты, которые он сам видит в акте сверки (долг, дни, срок, лимит, тара), благодарность и просьба.
+function letterClient(k) {
+  const c = CL[k], r = RES[k], i = NOW, v = V(c, i), l = limits(k);
+  const day = `${ASOF.getDate()} ${RUG[ASOF.getMonth()]} ${ASOF.getFullYear()}`, dn = x => `${x} дн.`;
+  const D = Math.max(0, c.d[i] - (v.tr || 0)), T0 = c.tm || S.baseDays, late = !c.nt && c.lm !== 1 && D > 100 && v.a > T0;
+  const overL = !c.nt && c.lm > 1 && D > c.lm, sigBuy = r.sig[i].find(x => x.startsWith('покупает')), quiet = !(v.s3 > 0), tara = v.tr > 100 && v.ta > S.taraFull;
+  const P = [], ask = [];
+  P.push('Благодарим вас за сотрудничество с САМ ПЛАСТ. Мы ценим работу с вами и хотим, чтобы она оставалась удобной для обеих сторон.');
+  if (late) {
+    P.push(`По нашим данным на ${day}, одна из отгрузок ждёт оплаты уже <b>${dn(v.a)}</b> при согласованном сроке ${dn(T0)}. Общая сумма к оплате — <b>${usd(D)}</b>. Возможно, платёж уже в пути или мы чего-то не учли — тогда, пожалуйста, сообщите нам.`);
+    ask.push('оплатить просроченную отгрузку или сообщить удобную для вас дату оплаты');
+    if (l && l.can && l.can.cost) P.push('За аккуратную оплату в прошлые месяцы у вас накоплены бонусные баллы. Благодаря им мы готовы отгрузить ваш следующий заказ уже сейчас, не дожидаясь оплаты, — просто сообщите менеджеру.');
+    else P.push('Пока оплата не поступила, программа не позволяет нам оформить новую отгрузку в долг. Как только платёж придёт, мы сразу продолжим отгрузки.');
+  } else if (D > 100) {
+    P.push(`На ${day} сумма к оплате составляет <b>${usd(D)}</b>. Самая ранняя отгрузка ждёт оплаты ${dn(v.a)} при согласованном сроке ${dn(T0)}` + (T0 - v.a > 0 ? ` — до срока ещё ${dn(T0 - v.a)}.` : ' — срок подходит сегодня.') + ' Спасибо, что платите вовремя.');
+  } else if (!quiet) P.push('На сегодня неоплаченных отгрузок у вас нет. Спасибо, что платите вовремя, — для нас это очень важно.');
+  if (overL) {
+    P.push(`Сумма долга (${usd(D)}) сейчас выше согласованного лимита (${usd(c.lm)}). Чтобы новые заказы отгружались без задержек, просим погасить часть долга.`);
+    ask.push('погасить часть долга, чтобы он был в пределах лимита');
+  }
+  if (tara) { P.push(`Также напоминаем о возвратной таре на сумму <b>${usd(v.tr)}</b>: самая ранняя находится у вас ${dn(v.ta)}.`); ask.push('вернуть тару или сообщить, когда это будет удобно'); }
+  if (quiet) { P.push('Мы давно не получали от вас заказов и хотели бы узнать, всё ли в порядке. Если вас что-то не устроило в цене, качестве или сроках поставки — пожалуйста, напишите нам, мы постараемся это исправить.'); ask.push('сообщить, планируете ли вы заказы в ближайшее время'); }
+  else if (sigBuy) { P.push('Мы заметили, что в последние месяцы вы заказываете меньше, чем год назад. Если это связано с нашими ценами, качеством или сроками поставки — пожалуйста, сообщите нам, мы постараемся помочь.'); ask.push('сообщить, чем мы можем быть полезны'); }
+  if (!late && !overL && !quiet && !sigBuy && l && l.P >= S.ptsCap) P.push('Отдельное спасибо за стабильную работу: вы один из наших самых надёжных партнёров.');
+  const body = `<p style="color:#555">${day}</p><p><b>${esc(c.mcn || c.n)}</b></p><p>Уважаемые партнёры!</p>` + P.map(t => `<p>${t}</p>`).join('') +
+    (ask.length ? `<p><b>Просим вас:</b></p><ul>${ask.map(t => `<li>${t[0].toUpperCase() + t.slice(1)}.</li>`).join('')}</ul>` : '') +
+    `<p>Если у вас есть вопросы по расчётам, мы с радостью пришлём акт сверки.</p><p>С уважением,<br>${esc(c.m || 'ваш менеджер')}<br>САМ ПЛАСТ</p>`;
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Письмо клиенту</title>
+    <style>body{font-family:Calibri,Arial,sans-serif;font-size:12pt;line-height:1.35}li{margin:2pt 0}</style></head><body>${body.replace(/\.\./g, '.')}</body></html>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + html], { type: 'application/msword' }));
+  a.download = `Письмо клиенту — ${c.n.replace(/[\/:*?"<>|]/g, '')} ${DATA.asof.slice(0, 10)}.doc`; a.click();
+  return html;
 }
 // Письмо менеджеру: файл Word (.doc) — короткая записка, что не так с клиентом и что сделать
 function letter(k) {
