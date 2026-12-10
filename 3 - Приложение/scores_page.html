@@ -82,7 +82,7 @@ const usd = x => '$' + Math.round(x).toLocaleString('ru-RU').replace(/ /g, ' ')
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const st = { p: 0, v: 'm', w: 's', y: '', a: 'now', c: '', m: '', q: '', sort: 'now', asc: false, sel: null, x: false };   // x — галочка «второй шанс»
 // ---------- «Второй шанс» (галочка): допущение — баллы поведения копятся с января 2024 (+5 за конец месяца с баллом от 80, не больше 20)
-// и тратятся, когда на конец месяца клиент «всегда красный» из-за опоздания или лимита: 10 — опоздание до 10 дн.; 20 — срок +20% покрывает опоздание;
+// и тратятся, когда на конец месяца клиент «всегда красный» из-за опоздания или лимита: 10 — опоздание до 10 дн.; 20 — опоздание больше, но ждёт не дольше (срок + 10 дн.) × 1,2;
 // 20 — лимит +20% покрывает долг. Тогда в этом месяце клиент не «всегда красный»: балл и цвет — по частям. Долг старше 180 дней баллами не закрыть.
 function colorOf(score, prev) { let g = S.green, r = S.red; const b = +S.buf || 0;
   if (prev === 2) { g -= b; r -= b; } else if (prev === 1) { g += b; r -= b; } else if (prev === 0) { g += b; r += b; }
@@ -90,9 +90,9 @@ function colorOf(score, prev) { let g = S.green, r = S.red; const b = +S.buf || 
 function chance(c, v, x, bal) {             // что можно закрыть баллами: {cost, clear (биты флагов), t} или null
   if (!v || !(v[4] & 6) || (v[4] & 1)) return null;
   let cost = 0, clear = 0; const t = [];
-  if (v[4] & 2) { const od = x[0] - c.tm, t2 = Math.floor(c.tm * (1 + S.ptsUp / 100));
+  if (v[4] & 2) { const od = x[0] - c.tm, t2 = Math.floor((c.tm + S.ptsExcDays) * (1 + S.ptsUp / 100));
     if (od <= S.ptsExcDays && bal >= S.ptsExc) { cost += S.ptsExc; clear |= 2; t.push(`опоздание на ${od} дн. — «извинение» за ${S.ptsExc} баллов`); }
-    else if (od > S.ptsExcDays && x[0] <= t2 && bal >= S.ptsBig) { cost += S.ptsBig; clear |= 2; t.push(`опоздание на ${od} дн. — срок +${S.ptsUp}% (${c.tm} → ${t2} дн.) за ${S.ptsBig} баллов`); }
+    else if (od > S.ptsExcDays && x[0] <= t2 && bal >= S.ptsBig) { cost += S.ptsBig; clear |= 2; t.push(`опоздание на ${od} дн. (ждёт ${x[0]} дн., не дольше ${t2}: срок + ${S.ptsExcDays} дн. и ещё ${S.ptsUp}%) — за ${S.ptsBig} баллов`); }
     else return null; }
   if (v[4] & 4) { const D = Math.max(0, x[1] - x[2]), l2 = Math.floor(c.lm * (1 + S.ptsUp / 100) / 100) * 100;
     if (c.lm > 1 && D <= l2 && bal - cost >= S.ptsBig) { cost += S.ptsBig; clear |= 4; t.push(`долг ${usd(D)} больше лимита ${usd(c.lm)} — лимит +${S.ptsUp}% за ${S.ptsBig} баллов`); }
@@ -110,7 +110,7 @@ function buildX(noSpend) {
       if (ch && closed) bal -= ch.cost;                               // незакрытый месяц («сегодня») баллы не списывает — только показывает, что можно
       const pb = lateAt(i - 1);
       for (const p of [0, 1]) { const v = sx.v[p][i] = put(c.v[p][i], p, ch, prev[p], pb); prev[p] = v ? v[1] : null; }
-      if (closed && sx.v[0][i] && Math.floor(sx.v[0][i][0]) >= S.ptsMin) { const b2 = Math.min(S.ptsCap, bal + S.ptsAdd); sx.earn[i] = b2 > bal; bal = b2; }
+      if (closed && !ch && sx.v[0][i] && Math.floor(sx.v[0][i][0]) >= S.ptsMin) { const b2 = Math.min(S.ptsCap, bal + S.ptsAdd); sx.earn[i] = b2 > bal; bal = b2; }   // в месяц с тратой +5 не даём
       sx.bp[i] = closed ? bal : null; sx.used[i] = ch && closed ? ch : null; }
     H.days.forEach((d, j) => { const ch = noSpend ? null : chance(c, c.dv[0][j], c.dinp[j], bal), im = M.indexOf(d.slice(0, 7)) - 1;
       for (const p of [0, 1]) sx.dv[p][j] = put(c.dv[p][j], p, ch, im >= 0 && sx.v[p][im] ? sx.v[p][im][1] : null, lateAt(im)); }); });
@@ -236,7 +236,7 @@ function explain(k, pt) {
   let h = `<h2>${esc(c.n)}</h2><div class="sub">${esc(c.m)}${c.m ? ' · ' : ''}код 1С ${c.mc} · ${pfull(pt)} · ${st.p ? 'с прибылью' : 'без прибыли'}</div>`;
   h += `<div class="box"><b>Баллы поведения ${pt.t === 'm' && pt.i < NC ? 'в этом месяце' : 'сейчас'}: ${b === null ? '—' : b + ' из ' + S.ptsCap}</b><br><span class="note">` + (b === null ? 'Считаются с января 2026.'
     : `+${S.ptsAdd} за каждый конец месяца ${st.x ? 'с января 2024 (допущение)' : '2026 года'} с баллом от ${S.ptsMin} (без прибыли), не больше ${S.ptsCap}. ` + bpHist(c, pt) + (st.x ? xSpent(c, pt) : '')) +
-    ' Тратятся, только когда клиент опаздывает или не проходит в лимит и хочет купить: 10 — опоздание до 10 дней, 20 — срок или лимит +20%.</span></div>';
+    ` Тратятся, только когда клиент опаздывает или не проходит в лимит и хочет купить: ${S.ptsExc} — опоздание до ${S.ptsExcDays} дней; ${S.ptsBig} — опоздание больше, но ждёт не дольше (срок + ${S.ptsExcDays} дн.) × 1,2, или лимит +${S.ptsUp}%. За месяц с тратой +${S.ptsAdd} не начисляются.</span></div>`;
   h += `<span class="big ${COLC[v[1]]}" style="background:var(--${COLC[v[1]]})">${Math.floor(v[0])}</span> из 100 · <b>${COLW[v[1]]}</b>`;
   if (v[7]) h += `<div class="box" style="border-color:#1f5fbf"><b>Второй шанс${pt.t === 'm' && pt.i < NC ? '' : ' (можно использовать)'}:</b> ${esc(v[7])}. Без баллов поведения клиент был бы «всегда красным» с баллом ${Math.floor(v[8])}.</div>`;
   if (v[4] & 8) h += `<div class="box warn"><b>Испытательный месяц:</b> прошлый месяц клиент закрыл красным из-за опоздания, баллы поведения на это не тратились. Поэтому сейчас он не выше жёлтого: балл не выше ${S.green - 1}; по частям было бы ${Math.floor(v[3])}. Зелёным станет после месяца без опоздания.</div>`;
@@ -267,7 +267,7 @@ function bpHist(c, pt) {                   // как накопились бал
   for (let i = 0; i <= last; i++) if (earnedAt(c, i)) got.push(mlab(i));
   const next = inMonth && pt.i + 1 < N ? RUF[+M[pt.i + 1].slice(5) - 1] : 'следующего месяца';
   return (got.length ? 'Получены за закрытые месяцы: ' + got.join(', ') + '.' : 'За закрытые месяцы баллов ещё нет.') +
-    (inMonth ? (earnedAt(c, pt.i) ? ` За этот месяц (балл от ${S.ptsMin}) — +${S.ptsAdd}, они появятся с 1 ${next}.` : ` За этот месяц баллов нет: он закрыт с баллом ниже ${S.ptsMin} или уже ${S.ptsCap}.`) : '');
+    (inMonth ? (earnedAt(c, pt.i) ? ` За этот месяц (балл от ${S.ptsMin}) — +${S.ptsAdd}, они появятся с 1 ${next}.` : st.x && c.sx.used[pt.i] ? ` За этот месяц +${S.ptsAdd} нет: в нём баллы тратились.` : ` За этот месяц баллов нет: он закрыт с баллом ниже ${S.ptsMin} или уже ${S.ptsCap}.`) : '');
 }
 // ---------- события ----------
 document.querySelectorAll('.seg button').forEach(b => b.onclick = () => { st[{ segP: 'p', segV: 'v', segW: 'w' }[b.parentNode.id]] = b.parentNode.id === 'segP' ? +b.dataset.v : b.dataset.v;

@@ -551,8 +551,8 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
                             if is_ass and not theo[0]:
                                 switch(d); wk['spent'].append('дальше — как обычно (по тренду)')
                                 Dd = Dsim(d - dt.timedelta(1)) + sum(v for dd, v in adj.items() if dd == d)
-                        elif pa and ORDER_POINTS and pts >= 20 and over_d > 10 and a <= math.floor(T0 * 1.2):   # 20 баллов: срок +20% покрывает опоздание — заказ проходит
-                            pts -= 20; T = math.floor(T0 * 1.2); Thist.append((d, T)); wk['spent'].append(f'−20: срок +20% → {T} дн. (опаздывал {over_d} дн.)')
+                        elif pa and ORDER_POINTS and pts >= 20 and over_d > 10 and a <= math.floor((T0 + 10) * 1.2):   # 20 баллов: ждёт не дольше (срок + 10 дн.) × 1,2 — заказ проходит, срок не меняется
+                            pts -= 20; excused[0] = d + dt.timedelta(6 - d.weekday()); wk['spent'].append(f'−20: большое извинение, опаздывал {over_d} дн. (не дольше {math.floor((T0 + 10) * 1.2)} дн.)')
                         else: ok = False; wk['why'].add(f'опаздывает {over_d} дн.')
                     raise_to = None
                     if ok and cur > 1 and Dd + s_ > cur:
@@ -578,7 +578,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             i = MEND[d]
             st = state(d, i, me_col.get(i - 1), me_sc.get(i - 3))
             me_sc[i], me_col[i], me_a[i] = st['s'], st['col'], st['a']; me_D[i] = max(0.0, Dsim(d)); me_late[i] = bool(st['late'])
-            if use_points and math.floor(st['s']) >= 80 and pts < 20: pts = min(20, pts + 5); wk['earned'] += 5
+            if use_points and math.floor(st['s']) >= 80 and pts < 20 and f'{d:%Y-%m}' not in used_m: pts = min(20, pts + 5); wk['earned'] += 5   # в месяц с тратой +5 не даём
     weeks.append(wk)
     ip = prev_me(TODAY)
     st = state(TODAY, ip, me_col.get(ip), me_sc.get(ip - 2))

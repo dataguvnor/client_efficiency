@@ -15,7 +15,7 @@ global.localStorage = { getItem: () => SET, setItem() {} };
 function run(data, useProfit) {            // правила страницы на данных data
   SET = useProfit ? JSON.stringify({ useProfit: 1 }) : null;
   const src = data === DATA ? script : script.replace(m[0], () => 'const DATA = ' + JSON.stringify(data) + ';');
-  return new Function(src + '\n;return {RES, CL, N, M, NOW, S, BR};')();
+  return new Function(src + '\n;return {RES, CL, N, M, NOW, S, BR, PUSED};')();
 }
 const r1 = x => x === null || x === undefined ? null : Math.round(x * 10) / 10;
 const r2 = x => x === null || x === undefined ? null : Math.round(x * 100) / 100;
@@ -38,7 +38,8 @@ const i26 = A.M.indexOf('2026-01'), closed = N - (DATA.partial ? 1 : 0);
 A.CL.forEach((c, k) => {
   let bal = 0; const bp = A.M.map((x, i) => {   // баллы поведения по правилу: +5 за конец месяца с баллом от 80, с января 2026, не больше 20 (траты — в points.json)
     if (i26 < 0 || i < i26 || i >= closed) return null;
-    const s = A.RES[k].sc[i]; if (s !== null && Math.floor(s) >= S.ptsMin) bal = Math.min(S.ptsCap, bal + S.ptsAdd); return bal; });
+    const s = A.RES[k].sc[i], spent = A.PUSED && c.mc && (A.PUSED[c.mc] || []).includes(x);   // в месяц с тратой +5 не даём
+    if (s !== null && Math.floor(s) >= S.ptsMin && !spent) bal = Math.min(S.ptsCap, bal + S.ptsAdd); return bal; });
   out.clients.push({ n: c.n, m: c.m || '', mc: c.mc || '', ht: c.ht ? 1 : 0, tm: c.tm || 0, lm: c.lm || 0, nt: c.nt ? 1 : 0, bp,
     inp: A.M.map((x, i) => inputs(A, k, i)), v: [A.M.map((x, i) => pack(A, k, i)), A.M.map((x, i) => pack(B, k, i))], dinp: [], dv: [[], []] });
 });

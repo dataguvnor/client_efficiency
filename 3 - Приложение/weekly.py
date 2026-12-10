@@ -71,7 +71,8 @@ def pts_earn(rows, E_):
         p = pl['pts'].get(mc, 0)
         for m, sc in x['mes']:
             if done and m <= done: continue
-            if sc >= E_['ptsMin'] and p < E_['ptsCap']:
+            spent_m = any(e[1] < 0 and e[0][:7] == m for e in pl['log'].get(mc, []))   # в этом месяце тратил баллы — за него +5 не даём
+            if sc >= E_['ptsMin'] and p < E_['ptsCap'] and not spent_m:
                 add = min(E_['ptsAdd'], E_['ptsCap'] - p); p += add
                 pl['log'].setdefault(mc, []).append([m, add, f'конец месяца: балл {sc}'])
             done = max(done or m, m)
@@ -89,14 +90,16 @@ def pts_settle(pl, rows):
         if not x or not o.get('cost') or x.get('ld') is None or x['ld'] > gap: continue        # с тех пор не покупал — баллы не тратим
         if o['kind'] == 'lim' and not (x['lim'] and x['lim']['D'] > o['lim']): continue        # заказ поместился в лимит и без баллов
         if pl['pts'].get(mc, 0) < o['cost']: continue
-        pl['pts'][mc] -= o['cost']; pl['log'].setdefault(mc, []).append([str(today), -o['cost'], 'купил: ' + o['t']]); n += 1
-        if o['kind'] == 'exc':
-            buy = today - dt.timedelta(days=x['ld']); pl['exc'][mc] = str(buy + dt.timedelta(days=6 - buy.weekday()))
+        buy = today - dt.timedelta(days=x['ld'])                                               # день покупки: трата относится к его месяцу
+        pl['pts'][mc] -= o['cost']; pl['log'].setdefault(mc, []).append([str(buy), -o['cost'], 'купил: ' + o['t']]); n += 1
+        if o['kind'] in ('exc', 'term'): pl['exc'][mc] = str(buy + dt.timedelta(days=6 - buy.weekday()))   # до воскресенья заказы проходят
     return n
 def pts_save(pl):
     tmpf = PTF + '.tmp'; json.dump(pl, open(tmpf, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmpf, PTF)
 _started = PL is None
-E0 = export(); PL = pts_earn(E0['rows'], E0); _spent = pts_settle(PL, E0['rows'])
+E0 = export(); PL = PL or {'me': {}, 'pts': {}, 'log': {}}
+_spent = pts_settle(PL, E0['rows'])        # сначала списываем за покупки (в том числе последнего дня прошлого месяца),
+PL = pts_earn(E0['rows'], E0)              # потом начисляем за закрытые месяцы: за месяц с тратой +5 не даём
 embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
 embed('PEXC', json.dumps(PL['exc'], ensure_ascii=False, separators=(',', ':')))
 embed('PUSED', json.dumps({mc: sorted({e[0][:7] for e in lg if e[1] < 0}) for mc, lg in PL['log'].items() if any(e[1] < 0 for e in lg)}, ensure_ascii=False, separators=(',', ':')))   # месяцы, когда баллы тратились: в них нет испытательного месяца
