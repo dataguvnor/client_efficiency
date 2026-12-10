@@ -72,16 +72,18 @@ def colour(s, stuck, prev):
     return 0 if stuck else (2 if s >= g else 1 if s >= r_ else 0)
 
 _ST = json.load(open(os.path.join(HERE, 'start_tl.json'), encoding='utf-8')) if os.path.exists(os.path.join(HERE, 'start_tl.json')) else {}
+ACT_LATE = {}   # опоздал по сроку на конец месяца (для испытательного месяца)
 ACT = {}   # фактические балл/цвет по месяцам (для стартовых баллов, буфера цвета и «балл упал»)
 for k, c in enumerate(CL):
-    prev, sc, col = None, [None] * N, [None] * N
+    prev, sc, col, lt_prev, lts = None, [None] * N, [None] * N, False, [False] * N
     for i in range(N):
-        if c['a'][i] is None: prev = None; continue
+        if c['a'][i] is None: prev = None; lt_prev = False; continue
         dl = c['d'][i] - c['tr'][i]
         tm_, lm_ = (_ST[str(k)][0], _ST[str(k)][1]) if str(k) in _ST and M[i] <= '2026-08' else (c['tm'], c['lm'])   # до сентября — срок и лимит на 31 авг.
-        s, st, _, _ = score(k, i, c['a'][i], c['o'][i][BR.index(180)], int(tm_), lm_, dl)
-        sc[i] = s; col[i] = colour(s, st, prev); prev = col[i]
-    ACT[k] = (sc, col)
+        s, st, lt_, _ = score(k, i, c['a'][i], c['o'][i][BR.index(180)], int(tm_), lm_, dl)
+        if lt_prev and not st: s = min(s, S['green'] - 1)        # испытательный месяц: прошлый месяц закрыт красным из-за опоздания
+        sc[i] = s; col[i] = colour(s, st, prev); prev = col[i]; lt_prev = lts[i] = bool(lt_)
+    ACT[k] = (sc, col); ACT_LATE[k] = lts
 
 # ---------- деньги по дням ----------
 P = json.load(open(os.path.join(HERE, 'daily4000.json'), encoding='utf-8'))
@@ -281,6 +283,8 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     for d, v in base_deb:
         if d >= dt.date(2026, 9, 1): deb_sim[d] = deb_sim.get(d, 0) + v
     me_sc, me_col, me_a = dict(), dict(), dict()          # прогон: балл, цвет, возраст на концах месяцев (индекс месяца)
+    me_late = {j: ACT_LATE[k][j] for j in range(iAug + 1)}   # опоздал на конец месяца
+    used_m = set()                                        # месяцы ('2026-09'), в которые клиент тратил баллы поведения: после них испытательного месяца нет
     me_D = {j: max(0.0, (c['d'][j] or 0) - (c['tr'][j] or 0)) for j in range(iAug + 1) if c['d'][j] is not None}   # товарный долг на концы месяцев
     Thist = [(START, T)]                                  # срок прогона по дням (для договорной даты оплаты)
     def T_at(day):
@@ -452,7 +456,10 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         else:
             r = score(k, i_parts, a, o180, T, cur, Dd, x6=x6s, ac=acs)
             if r is None: return None
-            s, st, late, over = r; col = colour(s, st, prev_col); extra = {}
+            s, st, late, over = r
+            pm = i_parts - 1 if d in MEND and MEND[d] == i_parts else i_parts     # прошлый закрытый месяц
+            if not st and me_late.get(pm) and M[pm] not in used_m and f'{d:%Y-%m}' not in used_m: s = min(s, S['green'] - 1)   # испытательный месяц
+            col = colour(s, st, prev_col); extra = {}
             if pol in ('C', 'D') and over and not late:
                 extra['credit_score'] = score(k, i_parts, a, o180, T, 0, Dd, x6=x6s, ac=acs)[0]
         hist = [me_a[j] for j in range(max(0, i_parts - 11), i_parts + 1) if me_a.get(j) is not None]
@@ -469,6 +476,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         return max((j for j in me_sc if me_sc.get(j) is not None and M[j] <= f'{(d.replace(day=1) - dt.timedelta(1)):%Y-%m}'), default=iAug)
     wk = None
     for d in DAYS:
+        pts_day0 = pts
         if d.weekday() == 0:                               # понедельник: правило срока и лимита по данным на вчера
             y = d - dt.timedelta(1)
             ip = prev_me(d) if prev_me(d) is not None else iAug
@@ -565,10 +573,11 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
                     removed[d] += s_; adj[d] -= s_; deb_sim[d] = deb_sim.get(d, 0) - s_
                     for t_, v_ in paid_parts(d, s_).items(): adj[t_] += v_   # настоящие оплаты этой отгрузки — в прогоне их не было
                     if deb_sim[d] <= 0.005: deb_sim.pop(d)
+        if pts < pts_day0: used_m.add(f'{d:%Y-%m}')        # сегодня тратил баллы поведения
         if d in MEND:                                      # конец месяца: балл прогона, +5 баллов за ≥ 80
             i = MEND[d]
             st = state(d, i, me_col.get(i - 1), me_sc.get(i - 3))
-            me_sc[i], me_col[i], me_a[i] = st['s'], st['col'], st['a']; me_D[i] = max(0.0, Dsim(d))
+            me_sc[i], me_col[i], me_a[i] = st['s'], st['col'], st['a']; me_D[i] = max(0.0, Dsim(d)); me_late[i] = bool(st['late'])
             if use_points and math.floor(st['s']) >= 80 and pts < 20: pts = min(20, pts + 5); wk['earned'] += 5
     weeks.append(wk)
     ip = prev_me(TODAY)

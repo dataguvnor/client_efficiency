@@ -15,13 +15,15 @@ h = io.open(page, encoding='utf-8').read()
 D = json.loads(re.search(r'const DATA = (.*?);\n', h, re.S).group(1))
 J = json.load(io.open(js_out, encoding='utf-8'))
 S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0, probation=1)
 if PROFIT: S['useProfit'] = 1
 wE = S['wE'] if S['useProfit'] else 0   # прибыль выключена — её вес 0, остальное растягиваем до 100
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 def v(c, i): return {f: c[f][i] for f in FL}
 sc = [[None] * N for _ in CL]; col = [[None] * N for _ in CL]; sig = [[None] * N for _ in CL]
+lateF = [[False] * N for _ in CL]   # опоздал по сроку на конец месяца
+_pu = re.search(r'^const PUSED = (.*?);[ \t]*//', h, re.M); PUSED = (json.loads(_pu.group(1)) if _pu else None) or {}   # месяцы, когда тратились баллы поведения
 for i in range(N):
     ks = [k for k, c in enumerate(CL) if c['a'][i] is not None]
     ep = {k: CL[k]['gp'][i] * 12 / CL[k]['sp'][i] - S['rate'] / 100 * CL[k]['ad'][i] for k in ks}
@@ -45,7 +47,9 @@ for i in range(N):
         c = CL[k]; late = c['tm'] > 0 and not c['nt'] and x['a'] > c['tm'] + S['termPlus']   # срок из 1С просрочен
         dl = x['d'] - x['tr']; over = not c['nt'] and (dl > c['lm'] if c['lm'] > 1 else c['lm'] == 1 and dl > 100)   # долг сверх лимита из 1С
         stuck = x['o'][BR.index(S['stuckDays'])] >= S['minUsd'] or late or over
-        sc[k][i] = (min(raw, S['red'] - 1) if stuck else raw, stuck)
+        lateF[k][i] = bool(late); used = PUSED.get(c.get('mc') or '', [])
+        prob = S['probation'] and i > 0 and lateF[k][i - 1] and not stuck and M[i - 1] not in used and M[i] not in used   # испытательный месяц
+        sc[k][i] = (min(raw, S['red'] - 1) if stuck else min(raw, S['green'] - 1) if prob else raw, stuck)
 for k, c in enumerate(CL):
     prev = None
     for i in range(N):

@@ -99,6 +99,7 @@ _started = PL is None
 E0 = export(); PL = pts_earn(E0['rows'], E0); _spent = pts_settle(PL, E0['rows'])
 embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
 embed('PEXC', json.dumps(PL['exc'], ensure_ascii=False, separators=(',', ':')))
+embed('PUSED', json.dumps({mc: sorted({e[0][:7] for e in lg if e[1] < 0}) for mc, lg in PL['log'].items() if any(e[1] < 0 for e in lg)}, ensure_ascii=False, separators=(',', ':')))   # месяцы, когда баллы тратились: в них нет испытательного месяца
 print('behaviour points:', sum(1 for v in PL['pts'].values() if v), 'cards with points;', _spent, 'cards spent since the last run' + ('; counted from scratch' if _started else ''))
 if not os.path.exists(WK):
     E0 = export()
