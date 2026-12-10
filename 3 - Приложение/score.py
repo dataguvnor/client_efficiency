@@ -140,6 +140,7 @@ FIELDS = ['a', 'd', 'o', 'gp', 'ad', 'rv', 'x6', 'y6', 'x3', 'y3', 'ac', 'sp', '
 # Базовые сроки (data/base_terms.json): пока отдел продаж не дал новые, считаем, что срок клиента — как в июне 2026 (история карточек 1С).
 # Этот срок — и максимум: хорошему клиенту выше не поднимаем (расти может лимит), опоздавшему урезаем как раньше. Файла нет — срок из 1С на сегодня.
 _bt = os.path.join(DATA, 'base_terms.json')
+if not os.path.exists(_bt): print('WARNING: data/base_terms.json not found - terms are taken from 1C today, not June 2026; copy the file before behaviour points are used')
 BASE_T = json.load(open(_bt, encoding='utf-8')) if os.path.exists(_bt) else None
 clients, quiet = [], []
 for u in sorted(set(um.index.get_level_values(0))):

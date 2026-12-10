@@ -82,40 +82,35 @@ const usd = x => '$' + Math.round(x).toLocaleString('ru-RU').replace(/ /g, ' ')
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const st = { p: 0, v: 'm', w: 's', y: '', a: 'now', c: '', m: '', q: '', sort: 'now', asc: false, sel: null, x: false };   // x — галочка «второй шанс»
 // ---------- «Второй шанс» (галочка): допущение — баллы поведения копятся с января 2024 (+5 за конец месяца с баллом от 80, не больше 20)
-// и тратятся, когда на конец месяца клиент «всегда красный» из-за опоздания или лимита: 10 — опоздание до 10 дн.; 20 — опоздание больше, но ждёт не дольше (срок + 10 дн.) × 1,2;
-// 20 — лимит +20% покрывает долг. Тогда в этом месяце клиент не «всегда красный»: балл и цвет — по частям. Долг старше 180 дней баллами не закрыть.
+// и тратятся, когда на конец месяца клиент «всегда красный» из-за опоздания: 1 балл = 1 день опоздания (не больше 20 дн.). Баллов хватило —
+// в этом месяце клиент не «всегда красный»: балл и цвет — по частям. Долг больше лимита и долг старше 180 дней баллами не закрыть.
 function colorOf(score, prev) { let g = S.green, r = S.red; const b = +S.buf || 0;
   if (prev === 2) { g -= b; r -= b; } else if (prev === 1) { g += b; r -= b; } else if (prev === 0) { g += b; r += b; }
   return score >= g ? 2 : score >= r ? 1 : 0; }
-function chance(c, v, x, bal) {             // что можно закрыть баллами: {cost, clear (биты флагов), t} или null
-  if (!v || !(v[4] & 6) || (v[4] & 1)) return null;
-  let cost = 0, clear = 0; const t = [];
-  if (v[4] & 2) { const od = x[0] - c.tm, t2 = Math.floor((c.tm + S.ptsExcDays) * (1 + S.ptsUp / 100));
-    if (od <= S.ptsExcDays && bal >= S.ptsExc) { cost += S.ptsExc; clear |= 2; t.push(`опоздание на ${od} дн. — «извинение» за ${S.ptsExc} баллов`); }
-    else if (od > S.ptsExcDays && x[0] <= t2 && bal >= S.ptsBig) { cost += S.ptsBig; clear |= 2; t.push(`опоздание на ${od} дн. (ждёт ${x[0]} дн., не дольше ${t2}: срок + ${S.ptsExcDays} дн. и ещё ${S.ptsUp}%) — за ${S.ptsBig} баллов`); }
-    else return null; }
-  if (v[4] & 4) { const D = Math.max(0, x[1] - x[2]), l2 = Math.floor(c.lm * (1 + S.ptsUp / 100) / 100) * 100;
-    if (c.lm > 1 && D <= l2 && bal - cost >= S.ptsBig) { cost += S.ptsBig; clear |= 4; t.push(`долг ${usd(D)} больше лимита ${usd(c.lm)} — лимит +${S.ptsUp}% за ${S.ptsBig} баллов`); }
-    else return null; }
-  return { cost, clear, t: t.join('; ') };
+function chance(c, v, x, bal, gu = 0) {   // gu — сколько баллов уже ушло на это же опоздание в прошлые месяцы             // опоздание закрывается баллами: 1 балл = 1 день. {cost, clear (биты флагов), t} или null
+  if (!v || (v[4] & 7) !== 2) return null;                      // только опоздание; лимит и долг старше 180 дн. баллами не закрыть
+  const od = x[0] - c.tm;
+  if (!(od > 0) || od > S.ptsCap || od > gu + bal) return null;
+  return { cost: Math.max(0, od - gu), od, clear: 2, t: `опоздание на ${od} дн. — ${Math.max(0, od - gu)} баллов (1 балл = 1 день на оплату${gu ? `; за это опоздание раньше уже списано ${Math.min(gu, od)}` : ''})` };
 }
 function buildX(noSpend) {
-  CL.forEach(c => { let bal = 0; const prev = [null, null], sx = c.sx = { bp: [], v: [[], []], dv: [[], []], used: [], earn: [] };
+  CL.forEach(c => { let bal = 0, gu = 0; const prev = [null, null], sx = c.sx = { bp: [], v: [[], []], dv: [[], []], used: [], earn: [] };
     // флаги: 1 — долг старше 180 дн., 2 — опоздание, 4 — лимит (всегда красный); 8 — испытательный месяц (не выше жёлтого)
     const put = (src, p, ch, prevCol, prob) => { if (!src) return null; const red = (ch ? src[4] & ~ch.clear : src[4]) & 7, pb = !red && prob;
       const sc = red ? Math.min(src[3], S.red - 1) : pb ? Math.min(src[3], S.green - 1) : src[3];
       return [sc, red ? 0 : colorOf(sc, prevCol), src[2], src[3], red | (pb ? 8 : 0), src[5], src[6], ch ? ch.t : null, ch ? src[0] : null]; };
     const lateAt = i => !!(S.probation && i >= 0 && sx.v[0][i] && (sx.v[0][i][4] & 2));   // прошлый месяц остался красным из-за опоздания (баллы не помогли)
-    for (let i = 0; i < N; i++) { const closed = i < NC, ch = noSpend ? null : chance(c, c.v[0][i], c.inp[i], bal);
-      if (ch && closed) bal -= ch.cost;                               // незакрытый месяц («сегодня») баллы не списывает — только показывает, что можно
+    for (let i = 0; i < N; i++) { const closed = i < NC, ch = noSpend ? null : chance(c, c.v[0][i], c.inp[i], bal, gu);
+      if (ch && closed) bal -= ch.cost;
+      if (closed) gu = ch ? ch.od : c.v[0][i] && (c.v[0][i][4] & 2) ? gu : 0;   // оплатил — опоздание закончилось                               // незакрытый месяц («сегодня») баллы не списывает — только показывает, что можно
       const pb = lateAt(i - 1);
       for (const p of [0, 1]) { const v = sx.v[p][i] = put(c.v[p][i], p, ch, prev[p], pb); prev[p] = v ? v[1] : null; }
       if (closed && !ch && sx.v[0][i] && Math.floor(sx.v[0][i][0]) >= S.ptsMin) { const b2 = Math.min(S.ptsCap, bal + S.ptsAdd); sx.earn[i] = b2 > bal; bal = b2; }   // в месяц с тратой +5 не даём
       sx.bp[i] = closed ? bal : null; sx.used[i] = ch && closed ? ch : null; }
-    H.days.forEach((d, j) => { const ch = noSpend ? null : chance(c, c.dv[0][j], c.dinp[j], bal), im = M.indexOf(d.slice(0, 7)) - 1;
+    H.days.forEach((d, j) => { const ch = noSpend ? null : chance(c, c.dv[0][j], c.dinp[j], bal, gu), im = M.indexOf(d.slice(0, 7)) - 1;
       for (const p of [0, 1]) sx.dv[p][j] = put(c.dv[p][j], p, ch, im >= 0 && sx.v[p][im] ? sx.v[p][im][1] : null, lateAt(im)); }); });
 }
-const bpArr = c => st.x ? c.sx.bp : c.bp, bpNow = c => bpArr(c)[NC - 1];
+const bpArr = c => st.x ? c.sx.bp : c.bp, bpNow = c => st.x || c.bpn === null || c.bpn === undefined ? bpArr(c)[NC - 1] : c.bpn;   // без галочки — настоящий остаток из журнала (с тратами)
 // Точка во времени: {t:'m', i} — конец месяца i; {t:'d', i} — день i из дневника.
 const val = (c, pt) => { const s = st.x ? c.sx : c; return pt.t === 'm' ? s.v[st.p][pt.i] : s.dv[st.p][pt.i]; };
 const inp = (c, pt) => pt.t === 'm' ? c.inp[pt.i] : c.dinp[pt.i];
@@ -165,14 +160,14 @@ function draw() {
   const th = (k, t, cls = '') => `<th class="${cls}${st.sort === String(k) ? ' srt' + (st.asc ? ' asc' : '') : ''}" data-s="${k}">${t}</th>`;
   let h = '<thead><tr>' + th('name', 'Клиент', 'nm') + '<th>Менеджер</th>' + th('bp', 'Баллы поведения сейчас', 'w') + th('now', 'Балл сейчас', 'w') + cols.map((c, j) => th(j, c.lab)).join('') + '</tr></thead><tbody>';
   for (const k of ks) { const c = CL[k], now = val(c, TODAY), b = bpNow(c);
-    h += `<tr><td class="nm" title="${esc(c.n)} · ${c.mc}">${esc(c.n)}</td><td class="mg">${esc(c.m)}</td><td class="bpn b${b ? Math.min(4, b / 5) : 0}">${b ?? ''}</td>` +
+    h += `<tr><td class="nm" title="${esc(c.n)} · ${c.mc}">${esc(c.n)}</td><td class="mg">${esc(c.m)}</td><td class="bpn b${b ? Math.min(4, Math.ceil(b / 5)) : 0}">${b ?? ''}</td>` +
       (now ? `<td class="c ${COLC[now[1]]}${now[7] ? ' ch' : ''}" data-k="${k}" data-t="${TODAY.t}" data-i="${TODAY.i}" title="${COLW[now[1]]}"><b>${Math.floor(now[0])}</b></td>` : '<td class="c e"></td>');
     for (const pt of cols) { const sel = st.sel && st.sel.k === k && st.sel.t === pt.t && st.sel.i === pt.i ? ' sel' : '';
       if (pt.t === 'a') { const a = yearAvg(c, pt.i);
         h += a ? `<td class="c ${COLC[a.col]}${sel}" data-k="${k}" data-t="a" data-i="${pt.i}" title="средний за ${pt.i}: зелёных ${a.cnt[2]}, жёлтых ${a.cnt[1]}, красных ${a.cnt[0]} мес.">${Math.floor(a.avg)}</td>` : '<td class="c e"></td>'; continue; }
       const v = val(c, pt);
       if (!v) { h += '<td class="c e"></td>'; continue; }
-      if (st.w === 'b') { const x = bpAt(c, pt); h += x === null ? `<td class="c e" title="Баллы поведения считаются с января 2026"></td>` : `<td class="c b${Math.min(4, x / 5)}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}">${x}</td>`; }
+      if (st.w === 'b') { const x = bpAt(c, pt); h += x === null ? `<td class="c e" title="Баллы поведения считаются с января 2026"></td>` : `<td class="c b${Math.min(4, Math.ceil(x / 5))}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}">${x}</td>`; }
       else h += `<td class="c ${COLC[v[1]]}${v[7] ? ' ch' : ''}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}" title="${COLW[v[1]]}${v[7] ? ' · второй шанс: ' + esc(v[7]) : ''}">${Math.floor(v[0])}</td>`; }
     h += '</tr>'; }
   $('t').innerHTML = h + '</tbody>';
@@ -236,7 +231,7 @@ function explain(k, pt) {
   let h = `<h2>${esc(c.n)}</h2><div class="sub">${esc(c.m)}${c.m ? ' · ' : ''}код 1С ${c.mc} · ${pfull(pt)} · ${st.p ? 'с прибылью' : 'без прибыли'}</div>`;
   h += `<div class="box"><b>Баллы поведения ${pt.t === 'm' && pt.i < NC ? 'в этом месяце' : 'сейчас'}: ${b === null ? '—' : b + ' из ' + S.ptsCap}</b><br><span class="note">` + (b === null ? 'Считаются с января 2026.'
     : `+${S.ptsAdd} за каждый конец месяца ${st.x ? 'с января 2024 (допущение)' : '2026 года'} с баллом от ${S.ptsMin} (без прибыли), не больше ${S.ptsCap}. ` + bpHist(c, pt) + (st.x ? xSpent(c, pt) : '')) +
-    ` Тратятся, только когда клиент опаздывает или не проходит в лимит и хочет купить: ${S.ptsExc} — опоздание до ${S.ptsExcDays} дней; ${S.ptsBig} — опоздание больше, но ждёт не дольше (срок + ${S.ptsExcDays} дн.) × 1,2, или лимит +${S.ptsUp}%. За месяц с тратой +${S.ptsAdd} не начисляются.</span></div>`;
+    ` Тратятся, когда клиент опаздывает: 1 балл = 1 день на оплату (отгрузку не открывают). Баллов хватило — срок не урезаем. За месяц с тратой +${S.ptsAdd} не начисляются.</span></div>`;
   h += `<span class="big ${COLC[v[1]]}" style="background:var(--${COLC[v[1]]})">${Math.floor(v[0])}</span> из 100 · <b>${COLW[v[1]]}</b>`;
   if (v[7]) h += `<div class="box" style="border-color:#1f5fbf"><b>Второй шанс${pt.t === 'm' && pt.i < NC ? '' : ' (можно использовать)'}:</b> ${esc(v[7])}. Без баллов поведения клиент был бы «всегда красным» с баллом ${Math.floor(v[8])}.</div>`;
   if (v[4] & 8) h += `<div class="box warn"><b>Испытательный месяц:</b> прошлый месяц клиент закрыл красным из-за опоздания, баллы поведения на это не тратились. Поэтому сейчас он не выше жёлтого: балл не выше ${S.green - 1}; по частям было бы ${Math.floor(v[3])}. Зелёным станет после месяца без опоздания.</div>`;
@@ -288,7 +283,7 @@ $('howto').innerHTML = `<ul>
 <li><b>Без прибыли / С прибылью</b> — два способа считать балл. Страница «Профиль клиентов» сейчас считает без прибыли.</li>
 <li><b>По дням</b> — балл на каждое утро; дни копятся с 7 декабря 2026 (хранится 90 дней). <b>По месяцам</b> — на конец каждого месяца. <b>По годам</b> — два столбца на год: «средний» (средний балл по концам месяцев года, в которые клиент оценивался) и «конец» (балл на конец года; текущий год — на конец последнего закрытого месяца). Нажмите на «средний» — месяцы года по цветам.</li>
 <li><b>Баллы поведения</b> (0–${S.ptsCap}) — отдельный счёт: +${S.ptsAdd} за каждый конец месяца 2026 года с баллом от ${S.ptsMin}. В столбце месяца — сколько баллов у клиента было в этом месяце; +${S.ptsAdd} за закрытый месяц появляются с 1-го числа следующего и видны в следующем столбце; траты (когда появятся) — в карточке клиента на странице «Профиль клиентов».</li>
-<li><b>Галочка «Баллы поведения с января 2024 (второй шанс)»</b> — расчёт «что было бы»: баллы копятся с января 2024 и тратятся, когда клиент на конец месяца опаздывает или не проходит в лимит (10 — опоздание до ${S.ptsExcDays} дней, 20 — срок или лимит +${S.ptsUp}%). В такие месяцы клиент не «всегда красный». Ячейки в синей рамке — где баллы потрачены. Долг старше ${S.stuckDays} дней баллами не закрывается.</li>
+<li><b>Галочка «Баллы поведения с января 2024 (второй шанс)»</b> — расчёт «что было бы»: баллы копятся с января 2024 и тратятся, когда клиент на конец месяца опаздывает: 1 балл = 1 день опоздания (не больше ${S.ptsCap} дней). Если баллов хватило, в этом месяце клиент не «всегда красный». Ячейки в синей рамке — где баллы потрачены. Долг больше лимита и долг старше ${S.stuckDays} дней баллами не закрываются.</li>
 <li><b>Испытательный месяц:</b> клиент, закрывший месяц красным из-за опоздания, на конец следующего месяца не выше жёлтого (балл не выше ${S.green - 1}), даже если всё оплатил. Если опоздание закрыто баллами поведения — испытательного месяца нет.</li>
 <li>Все прошлые месяцы пересчитаны сегодняшними правилами. «Ждёт дольше срока» и «долг больше лимита» для прошлых месяцев проверены по одному сроку (базовый — как на главной странице) и лимиту из 1С на сегодня.</li></ul>`;
 draw();

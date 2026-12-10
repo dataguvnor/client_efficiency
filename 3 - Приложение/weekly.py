@@ -9,7 +9,7 @@
   1. этот же Excel;
   2. Word: короткие письма менеджерам — что сделать с клиентом;
   3. Telegram: бот отправляет этот Excel со сводкой в группу менеджеров (настройка — _tg_bot.env, см. ниже).
-Срок: опаздывает — минус 20% лишних дней каждую неделю; хороший зелёный — срок +20% запаса раз в месяц. Лимит: раз в месяц — средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше обычной закупки (правила — в page.html, limits()).
+Срок: от срока в 1С на июнь 2026 (он же максимум); опаздывает — за каждые полные 10 дней опоздания минус 20% срока, кроме тех, у кого есть дни на оплату за баллы поведения (1 балл = 1 день). Лимит: раз в месяц — средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше обычной закупки (правила — в page.html, limits()).
 Запуск: python weekly.py (каждый день; отчёт — по понедельникам)  ·  python weekly.py --force (отчёт в любой день)."""
 import os, sys, json, subprocess, tempfile, collections, urllib.parse, datetime as dt, time
 if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
@@ -55,9 +55,8 @@ WK = os.path.join(WKDIR, f'{MON}.json')
 embed('WEEKP', 'null')
 # Баллы поведения (0–20) по главной карточке 1С: data/live/points.json.
 # Копятся: +5 за каждый закрытый конец месяца с баллом от 80 (не больше 20). Первый раз — по концам месяцев 2026 года.
-# Тратятся (правило 10.12.2026) только когда клиент хочет купить, а 1С не пускает: опаздывает по сроку или заказ не помещается в лимит.
-# По понедельникам сами не тратятся. Страница (limits) каждый день считает, что клиенту можно предложить за баллы («can»); мы это запоминаем,
-# и при следующем запуске списываем баллы тем, кто с тех пор действительно купил.
+# Тратятся (решение встречи 10.12.2026): 1 балл = 1 день на оплату просрочки. Каждый день опоздания списывает 1 балл, пока баллов хватает
+# («шанс»: срок не урезаем). Баллов нет, закончились или опоздание больше 20 дн. — «чёрный список», баллы не списываем. Отгрузку баллы не открывают.
 PTF = os.path.join(SC, 'data', 'live', 'points.json')
 PL = json.load(open(PTF, encoding='utf-8')) if os.path.exists(PTF) else None
 SNAPK = ('T', 'cur', 'nT', 'nL', 'tw', 'lw')
@@ -79,31 +78,44 @@ def pts_earn(rows, E_):
         pl['pts'][mc] = p
         if done: pl['me'][mc] = done
     return pl
-def pts_settle(pl, rows):
-    """Списать баллы тем, кому в прошлый запуск было что предложить и кто с тех пор купил (отгрузка от $50). Возвращает, скольким списали."""
-    of = pl.get('offers') or {}; day0 = of.get('day'); n = 0
-    pl['exc'] = {mc: d for mc, d in (pl.get('exc') or {}).items() if d >= str(today)}       # «извинение» действует до воскресенья
-    if not day0 or day0 >= str(today): return 0
-    gap = (today - dt.date.fromisoformat(day0)).days; by = {x['mc']: x for x in rows if x['mc']}
-    for mc, o in (of.get('v') or {}).items():
-        x = by.get(mc)
-        if not x or not o.get('cost') or x.get('ld') is None or x['ld'] > gap: continue        # с тех пор не покупал — баллы не тратим
-        if o['kind'] == 'lim' and not (x['lim'] and x['lim']['D'] > o['lim']): continue        # заказ поместился в лимит и без баллов
-        if pl['pts'].get(mc, 0) < o['cost']: continue
-        buy = today - dt.timedelta(days=x['ld'])                                               # день покупки: трата относится к его месяцу
-        pl['pts'][mc] -= o['cost']; pl['log'].setdefault(mc, []).append([str(buy), -o['cost'], 'купил: ' + o['t']]); n += 1
-        if o['kind'] in ('exc', 'term'): pl['exc'][mc] = str(buy + dt.timedelta(days=6 - buy.weekday()))   # до воскресенья заказы проходят
+def late_days(x):
+    """Дней опоздания против срока, от которого считает страница (июнь 2026). Срок не задан, предоплата, «не проверяем» — 0."""
+    l = x['lim']
+    if not l or l['nt'] or l['pre'] or not l.get('TB'): return 0
+    return max(0, x['a'] - l['T0'])
+def pts_settle(pl, rows, cap):
+    """1 балл = 1 день на оплату: списываем по баллу за каждый день опоздания, пока баллов хватает. Возвращает, скольким списали.
+    pl['gr'] — сколько баллов уже ушло на текущее опоздание; pl['out'] — месяцы, когда дней на оплату не хватило."""
+    gr = pl.setdefault('gr', {}); out = pl.setdefault('out', {}); n = 0
+    pl.pop('offers', None); pl.pop('exc', None)                                # правила до 10.12.2026 (баллы при покупке, «извинение»)
+    by = {x['mc']: x for x in rows if x['mc'] and x['lim']}
+    for mc in [m for m in gr if m in by and not late_days(by[m])]: del gr[mc]      # оплатил — опоздание закончилось (клиента сегодня нет в данных — не трогаем)
+    for mc, x in by.items():
+        late = late_days(x)
+        if not late: continue
+        used = gr.get(mc, 0); p = pl['pts'].get(mc, 0)
+        if late < used: used = gr[mc] = late                                   # опоздание сократилось (оплатил часть): новые дни опоздания снова стоят баллов
+        if late > cap or late > used + p:                                      # дней не хватает — «чёрный список», баллы больше не списываем
+            if used:                                                           # дней не хватило: все месяцы этого опоздания — «не покрыто» (испытательный месяц остаётся)
+                d0 = str(today - dt.timedelta(days=late))
+                ms = {str(today)[:7]} | {e[0][:7] for e in pl['log'].get(mc, []) if e[1] < 0 and e[0] >= d0}
+                out[mc] = sorted(set(out.get(mc, [])) | ms)
+            continue
+        if late > used:
+            pl['pts'][mc] = p - (late - used); gr[mc] = late; n += 1
+            pl['log'].setdefault(mc, []).append([str(today), -(late - used), f'опаздывает на {late} дн.: дни на оплату'])
     return n
 def pts_save(pl):
     tmpf = PTF + '.tmp'; json.dump(pl, open(tmpf, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmpf, PTF)
 _started = PL is None
 E0 = export(); PL = PL or {'me': {}, 'pts': {}, 'log': {}}
-_spent = pts_settle(PL, E0['rows'])        # сначала списываем за покупки (в том числе последнего дня прошлого месяца),
+_spent = pts_settle(PL, E0['rows'], E0['ptsCap'])   # сначала списываем дни опоздания,
 PL = pts_earn(E0['rows'], E0)              # потом начисляем за закрытые месяцы: за месяц с тратой +5 не даём
 embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
-embed('PEXC', json.dumps(PL['exc'], ensure_ascii=False, separators=(',', ':')))
-embed('PUSED', json.dumps({mc: sorted({e[0][:7] for e in lg if e[1] < 0}) for mc, lg in PL['log'].items() if any(e[1] < 0 for e in lg)}, ensure_ascii=False, separators=(',', ':')))   # месяцы, когда баллы тратились: в них нет испытательного месяца
-print('behaviour points:', sum(1 for v in PL['pts'].values() if v), 'cards with points;', _spent, 'cards spent since the last run' + ('; counted from scratch' if _started else ''))
+embed('PGR', json.dumps(PL['gr'], ensure_ascii=False, separators=(',', ':')))
+_used = {mc: sorted({e[0][:7] for e in lg if e[1] < 0} - set(PL['out'].get(mc, []))) for mc, lg in PL['log'].items()}
+embed('PUSED', json.dumps({mc: v for mc, v in _used.items() if v}, ensure_ascii=False, separators=(',', ':')))   # месяцы, когда баллов хватило на опоздание: после них нет испытательного месяца
+print('behaviour points:', sum(1 for v in PL['pts'].values() if v), 'cards with points;', _spent, 'cards charged for late days', len(PL['gr']), 'in grace or out of days' + ('; counted from scratch' if _started else ''))
 if not os.path.exists(WK):
     E0 = export()
     snap = {x['mc']: {k: x['lim'][k] for k in SNAPK}
@@ -119,9 +131,6 @@ if _new:   # клиент, которого не было в понедельн�
     _snap.update(_new); json.dump(_snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
     embed('WEEKP', json.dumps(_snap, ensure_ascii=False, separators=(',', ':')).replace('</', '<' + chr(92) + '/'))
     print('week proposal: added', len(_new), 'cards'); E = export(); R = E['rows']
-# что можно предложить за баллы сегодня — запоминаем до следующего запуска (тогда и спишем тем, кто купил)
-PL['offers'] = {'day': str(today), 'v': {x['mc']: {k: v for k, v in x['lim']['can'].items() if k in ('kind', 'cost', 'lim', 'to', 't')}
-                                        for x in R if x['mc'] and x['lim'] and x['lim'].get('can') and x['lim']['can'].get('cost')}}
 pts_save(PL)
 RUG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
 DAY = f'{today.day} {RUG[today.month - 1]} {today.year}'
@@ -148,6 +157,8 @@ def arrow(a, b, money=False):
 green_bad = sorted([x for x in R if x['col'] == 2 and x['sig']], key=lambda x: (x['sc'], -x['d']))
 cuts = sorted([x for x in R if cut(x) and not (x['col'] == 2 and x['sig'])], key=lambda x: -x['lim']['D'])
 cnt = [sum(x['col'] == c for x in R) for c in range(3)]
+kind = lambda x: ((x['lim'] or {}).get('can') or {}).get('kind')
+chance = [x for x in R if kind(x) == 'grace']; black = [x for x in R if kind(x) == 'black']   # опаздывают: есть дни на оплату / дней нет
 
 # ---------------- Excel «Новые сроки и лимиты для 1С» (кнопка на странице и файл для группы) ----------------
 # Одна строка — главная карточка 1С. Строится каждый день от предложения недели; уже внесённое в 1С помечено «✓ внесено».
@@ -179,7 +190,7 @@ def limits_wb():
     w['A1'].font = Font(size=14, bold=True, color='1F3A5F')
     head = ['Код карточки 1С', 'Карточка 1С', 'Группа 1С (если срок/лимит на группе)', 'Менеджер', 'Цвет',
             'Срок сейчас, дн.', 'НОВЫЙ СРОК, дн.', 'Почему такой срок', 'Срок: что меняем',
-            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем', 'Баллы поведения (0–20) и что за них можно, если клиент хочет купить сейчас']
+            'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем', 'Баллы поведения (0–20): 1 балл = 1 день на оплату при опоздании']
     widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18, 44]
     for j, (h, wd) in enumerate(zip(head, widths), 1):
         c = w.cell(2, j, h); c.fill = HEAD; c.font = Font(color='FFFFFF', bold=True); c.alignment = MID; c.border = BOX
@@ -219,9 +230,10 @@ xl = save(wbL, os.path.join(OUT, LNAME))
 # ---------------- Word: письма менеджерам ----------------
 doc = Document(); st = doc.styles['Normal']; st.font.name = 'Calibri'; st.font.size = Pt(11)
 doc.add_heading(f'Письма менеджерам — {DAY}', 1)
-doc.add_paragraph(f'Зелёные клиенты, которые идут не туда ({len(green_bad)}), и клиенты, кому предлагаем урезать срок или лимит ({len(cuts)}). По менеджерам.')
+_seen = set(); letters = [x for x in green_bad + chance + cuts if not (x['n'] in _seen or _seen.add(x['n']))]
+doc.add_paragraph(f'Зелёные клиенты, которые идут не туда ({len(green_bad)}); клиенты в просрочке, у которых есть дни на оплату за баллы поведения ({len(chance)}); клиенты, кому предлагаем урезать срок или лимит ({len(cuts)}). По менеджерам.')
 by = {}
-for x in green_bad + cuts: by.setdefault(x['m'] or 'Менеджер не указан', []).append(x)
+for x in letters: by.setdefault(x['m'] or 'Менеджер не указан', []).append(x)
 first = True
 for m in sorted(by):
     for x in by[m]:
@@ -246,17 +258,18 @@ for m in sorted(by):
         doc.add_paragraph('Прошу ответить, что сделано, до конца недели.')
 wd = os.path.join(OUT, f'Письма менеджерам — {today}.docx'); wd = save(doc, wd)
 
-print('weekly report:', os.path.basename(xl), '| cards', nL_rows, '| greens going wrong', len(green_bad), '| cuts', len(cuts), '| letters', len(green_bad) + len(cuts))
+print('weekly report:', os.path.basename(xl), '| cards', nL_rows, '| greens going wrong', len(green_bad), '| cuts', len(cuts), '| chance', len(chance), '| letters', len(letters))
 
 # ===== Telegram: бот отправляет Excel с короткой сводкой =====
 # Настройка — файл _tg_bot.env рядом (в git не попадает): TG_BOT_TOKEN=... и TG_CHAT_ID=... (группа менеджеров).
 # Нет файла — не отправляем. По понедельникам отправляет сам; в другой день — только с --send. --dry — показать текст, не отправляя.
 def caption():
     ups = [x for x in R if raised(x)]
-    act = collections.Counter(x['m'] or 'без менеджера' for x in green_bad + cuts)
+    act = collections.Counter(x['m'] or 'без менеджера' for x in letters)
     lines = [f'Профиль клиентов — неделя с {MON.day} {RUG[MON.month - 1]} {MON.year}',
              f'Сейчас: ✓ зелёных {cnt[2]} · ! жёлтых {cnt[1]} · ✕ красных {cnt[0]}.', '',
              f'⚠ Зелёные, которые пошли не туда: {len(green_bad)}.',
+             f'⏳ Шанс — в просрочке, но есть дни на оплату (баллы поведения): {len(chance)}. Чёрный список — дней нет: {len(black)}.',
              (f'✂ Срок или лимит ниже, чем сейчас в 1С: {sum(bool(cut(x)) for x in R)}.' if E.get('base') else f'✂ Сократить срок или лимит: {sum(bool(cut(x)) for x in R)}.'),
              (f'⬆ Срок или лимит выше, чем сейчас в 1С: {len(ups)}.' if E.get('base') else f'⬆ Можно повысить срок или лимит: {len(ups)}.'), '',
              'Клиенты, с которыми надо работать, по менеджерам:',
