@@ -18,7 +18,7 @@ html = open(os.path.join(SC, 'Профиль клиентов.html'), encoding='
 D = json.loads(re.search(r'^const DATA = (.*?);\s*$', html, re.M).group(1))
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 S = dict(wP=35, wE=0, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1, cutStep=10, loyalM=12, loyalUp=10, ptsCap=20)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1, cutStep=10, capStep=10, capMin=9, loyalM=12, loyalUp=10, ptsCap=20)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 r100 = lambda x: math.floor(x / 1000 + 0.5) * 1000 if x >= 10000 else math.floor(x / 100 + 0.5) * 100   # как Math.round на странице: ровно половина — вверх (round() в Python округлил бы $450 до $400)
 up100 = lambda x: math.ceil(x / 1000) * 1000 if x >= 10000 else math.ceil(x / 100) * 100
@@ -49,7 +49,7 @@ def parts_all(i):
     return {k: S['wE'] * ((n - pos[k]) / (n - 1) if n > 1 else 1) for k in ks}
 PROF = [parts_all(i) for i in range(N)]
 
-def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None):
+def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None, G=0):   # G — дней защиты баллами поведения
     """Балл клиента k по полям месяца i; оплата, опоздание, лимит и залежавшийся долг — из прогона."""
     c = CL[k]; ht = c['ht']; g = lambda f: c[f][i]
     if g('a') is None: return None
@@ -60,10 +60,12 @@ def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None):
     tara = S['wT'] * ((1 - lin(g('ta'), S['taraFull'], S['taraZero'])) if g('tr') > 100 else 1) if ht else 0
     raw = (pay + PROF[i].get(k, 0) + grow + reg + tara) * 100 / (S['wP'] + S['wE'] + S['wG'] + S['wR'] + S['wT'])   # без прибыли — остальные части до 100
     T0 = T or S['baseDays']
-    late = (T or 0) > 0 and not c['nt'] and a > T
+    L_ = 0 if c['nt'] else max(0, a - T0); X_ = max(0, L_ - (0 if cur == 1 else G))   # срок не задан — 30 дн.; X_ — дней опоздания без защиты
+    late = X_ > 0; gr = L_ > 0 and X_ == 0
     over = not c['nt'] and (dl > cur if cur > 1 else cur == 1 and dl > 100)
     stuck = o180 >= S['minUsd'] or late or over
-    return (min(raw, S['red'] - 1) if stuck else raw), stuck, late, over
+    cap = max(S['capMin'], S['red'] - 1 - S['capStep'] * (math.ceil(X_ / S['cutStep']) - 1)) if late else S['red'] - 1 if stuck else S['green'] - 1 if gr else None   # 49, 39, 29, 19, 9; под защитой — 69
+    return (raw if cap is None else min(raw, cap)), stuck, late, over, gr
 
 def colour(s, stuck, prev):
     g, r_, b = S['green'], S['red'], S['buf']
@@ -80,8 +82,8 @@ for k, c in enumerate(CL):
     for i in range(N):
         if c['a'][i] is None: prev = None; lt_prev = False; continue
         dl = c['d'][i] - c['tr'][i]
-        tm_, lm_ = (_ST[str(k)][0], _ST[str(k)][1]) if str(k) in _ST and M[i] <= '2026-08' else (c['tm'], c['lm'])   # до сентября — срок и лимит на 31 авг.
-        s, st, lt_, _ = score(k, i, c['a'][i], c['o'][i][BR.index(180)], int(tm_), lm_, dl)
+        tm_, lm_ = (_ST[c['n']][0], _ST[c['n']][1]) if c['n'] in _ST and M[i] <= '2026-08' else (c['tm'], c['lm'])   # до сентября — срок и лимит на 31 авг.
+        s, st, lt_, _, _g = score(k, i, c['a'][i], c['o'][i][BR.index(180)], int(tm_), lm_, dl)
         if lt_prev and not st: s = min(s, S['green'] - 1)        # испытательный месяц: прошлый месяц закрыт красным из-за опоздания
         sc[i] = s; col[i] = colour(s, st, prev); prev = col[i]; lt_prev = lts[i] = bool(lt_)
     ACT[k] = (sc, col); ACT_LATE[k] = lts
@@ -129,7 +131,7 @@ def colour_b(s, severe, prev):
     elif prev == 0: g += b; r_ += b
     return 0 if severe else (2 if s >= g else 1 if s >= r_ else 0)
 
-def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loyal=False):
+def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loyal=False, G=0, nc=None, back=None):   # G — дней защиты баллами; nc — новый/вернувшийся клиент: dict(el, rs, rn, s3m)
     """Сегодняшнее правило страницы (limits): T и cur — что «стоит в 1С» в прогоне. Возвращает и причины."""
     D_ = Dd if Dd > 100 else 0; pre = cur == 1; T0 = T or S['baseDays']
     ref0 = cur if cur > 1 else r100(U * T0 / 30)
@@ -139,11 +141,12 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
            else 'долг больше лимита' if overNow else 'за 30 дн. ничего не купил')
     nT = T0; tw = ''
     if c['nt']: nT = T; tw = 'срок не проверяем'
+    elif pre and back is not None: nT = T0; tw = 'на предоплате купил три месяца подряд, долга нет — возвращаем на кредит'
     elif pre: nT = 0; tw = 'только предоплата'
     elif grace: tw = f'опаздывает на {a - T0} дн., но есть баллы поведения — дни на оплату; срок не урезаем'
     elif a > T0:
-        nT = max(0, math.floor(T0 * (1 - S['cut'] / 100 * ((a - T0) // S['cutStep']))))
-        tw = f'опаздывает: ждёт {a} дн. при сроке {T0} → за каждые 10 дн. опоздания минус 20% срока ({(a - T0) // S["cutStep"]} раз)'
+        stn = max(1, math.ceil(max(0, a - T0 - G) / S['cutStep'])); nT = max(0, T0 * (100 - S['cut'] * stn) // 100)
+        tw = f'опаздывает: ждёт {a} дн. при сроке {T0}, защита баллами {G} дн. → сразу минус 20% срока и ещё 20% каждые 10 дн. ({stn} раз)'
     elif good and first_mon(d):
         nT = min(max(T0, S['maxTerm']), math.floor(T0 + S['raiseT'] / 100 * (T0 - a)))
         tw = (f'хороший зелёный, неделя 1-го числа: ждёт {a} дн. из {T0}, не использует {T0 - a} дн. → +20%' if nT > T0 else 'хороший зелёный, но уже максимум')
@@ -153,19 +156,21 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
     # Лимит — новое правило: раз в месяц (неделя 1-го числа) на половину роста продаж с 1 января к тем же дням прошлого года, в обе стороны.
     # Нет продаж год назад (новый клиент) — не меняем. Еженедельных урезаний и повышений больше нет.
     if c['nt']: lw = 'лимит не проверяем'
+    elif pre and back is not None: nL = max(100, r100(back)); lw = 'возврат на кредит: лимит — средние покупки в месяц за 3 месяца'
     elif pre or nT == 0: nL = 1; lw = 'только предоплата'
-    elif g is not None and (first_mon(d) if cur > 1 else (U >= 1 or g[1] > 0)):
+    elif g is not None and (first_mon(d) if cur > 1 else (U >= 1 and not (nc and nc['rs'] < 12))):
         # как на странице: заданный лимит — раз в месяц (неделя 1-го числа); не заданный в 1С — в любой понедельник, если клиент покупал за полгода или был долг в 2025 г.
         gg, Dly, ty, ly = g                              # средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше одной обычной закупки
-        t0 = max(r100(Dly * (1 + gg / 2)), one, 100); nL = r100(t0 * (1 + S['loyalUp'] / 100)) if loyal else t0   # зелёный 12 мес. подряд — ещё +10% к готовому лимиту
+        t0 = max(r100(Dly * (1 + gg / 2)), one, 100); nL = r100(t0 * (1 + S['loyalUp'] / 100)) if loyal else t0
+        raise_blocked = cur > 1 and nL > cur and (a > T0 or overNow)   # опоздавшему и превысившему лимит лимит не повышаем (как на странице)   # зелёный 12 мес. подряд — ещё +10% к готовому лимиту
         lw = (('неделя 1-го числа: ' if cur > 1 else 'в 1С не задан: ') + f'продажи 12 мес. ${ty:,.0f} к ${ly:,.0f} годом раньше ({gg * 100:+.0f}%); средний долг 2025 г. ${Dly:,.0f} × (1 {gg * 50:+.0f}%)'
               + (' → не меньше одной обычной закупки' if t0 == one and one > r100(Dly * (1 + gg / 2)) else '') + (' → зелёный 12 мес. подряд: ещё +10%' if loyal else ''))
+        if raise_blocked: nL = cur; lw = 'опаздывает или долг больше лимита — лимит не повышаем'
     elif cur > 1: lw = 'лимит меняется раз в месяц, в неделю 1-го числа' if g is not None else 'новый клиент (меньше года) — не меняем'
-    elif g is not None: lw = 'за полгода не покупал'
-    elif U >= 1:                                         # в 1С не задан, новый клиент — ставим от покупок
-        ref = max(100, r100(U * nT / 30)); nL = max(ref, one); lw = f'новый клиент, в 1С не задан: покупки ${U:,.0f}/мес × {nT} дн. ÷ 30, не меньше одной обычной закупки'
-        if D_ > nL and not a > T0: nL = up100(D_); lw += ', не ниже долга'   # как на странице: только тому, кто платит в срок
-    else: lw = 'за полгода не покупал'
+    elif U < 1: nL = 1; lw = 'лимита нет, за полгода не покупал — только предоплата, пока не купит три месяца подряд'
+    elif nc and nc['rs'] < 12 and not nc['el']: nL = 1; lw = f"новый или вернувшийся клиент: кредит после трёх месяцев покупок подряд (сейчас {nc['rn']}) — пока предоплата"
+    elif nc and nc['rs'] < 12: nL = max(100, r100(nc['s3m'])); lw = 'новый или вернувшийся клиент, три месяца подряд есть: первый лимит — средние покупки в месяц за 3 месяца'
+    else: nL = max(100, one, r100(U)); lw = f'в 1С не задан, прошлогодней базы нет: покупки ${U:,.0f}/мес, не меньше одной обычной закупки'
     return nT, nL, tw, lw
 
 _RT = json.load(open(os.path.join(HERE, 'real_term.json'), encoding='utf-8')) if os.path.exists(os.path.join(HERE, 'real_term.json')) else {}
@@ -250,7 +255,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     for d, v in base_deb:
         if dt.date(2025, 8, 25) <= d <= dt.date(2025, 12, 15): ly_day[d] += v
     # в жизни бот не пускал (опаздывал по сроку из 1С) и неделю ничего не купил → можно предположить покупки
-    tl = _RT.get(str(k))                                  # настоящий срок в 1С по дням (история версий); нет — сегодняшний
+    tl = _RT.get(c['n'])                                  # настоящий срок в 1С по дням (история версий); нет — сегодняшний
     def realT(day):
         t = c['tm']
         if tl: t = ([v for dd, v in tl if dd <= str(day)] or [tl[0][1]])[-1]   # до 31 авг. — значение на 31 авг.
@@ -271,7 +276,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             if age > realT(check):
                 late_checks.append(check)
     # состояние прогона
-    T, cur, src = _ST[str(k)] if str(k) in _ST else (c['tm'], c['lm'], 'как сейчас')
+    T, cur, src = _ST[c['n']] if c['n'] in _ST else (c['tm'], c['lm'], 'как сейчас')
     T = int(T)
     if BASE_T and pol == 'A' and not c.get('grp') and c['mc'] in BASE_T and BASE_T[c['mc']]['t'] is not None:
         T = int(BASE_T[c['mc']]['t']); src = 'срок — июнь 2026 (' + BASE_T[c['mc']]['src'] + ')'
@@ -457,12 +462,13 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             if sc3 is not None and i_parts - 2 < iSep: sc3 = None     # «балл упал» — только между баллами варианта Б
             extra = dict(q=q, u=u_, D30=D30, n=nq, severe=severe, band=band_of(s), parts=(pay, grow, reg, tara))
         else:
-            r = score(k, i_parts, a, o180, (Tcap if Tcap is not None else T), cur, Dd, x6=x6s, ac=acs)
+            r = score(k, i_parts, a, o180, (Tcap if Tcap is not None else T), cur, Dd, x6=x6s, ac=acs, G=(gused + pts) if pa and DAY_POINTS else 0)
             if r is None: return None
-            s, st, late, over = r
+            s, st, late, over, gr_ = r
             pm = i_parts - 1 if d in MEND and MEND[d] == i_parts else i_parts     # прошлый закрытый месяц
-            if not st and me_late.get(pm) and M[pm] not in (used_m - out_m) and f'{d:%Y-%m}' not in (used_m - out_m): s = min(s, S['green'] - 1)   # испытательный месяц
+            if not st and me_late.get(pm): s = min(s, S['green'] - 1)   # испытательный месяц: прошлый месяц закрыт красным из-за опоздания без защиты
             col = colour(s, st, prev_col); extra = {}
+            if gr_: col = min(1, col)                                    # под защитой баллов — не выше жёлтого
             if pol in ('C', 'D') and over and not late:
                 extra['credit_score'] = score(k, i_parts, a, o180, (Tcap if Tcap is not None else T), 0, Dd, x6=x6s, ac=acs)[0]
         hist = [me_a[j] for j in range(max(0, i_parts - 11), i_parts + 1) if me_a.get(j) is not None]
@@ -477,7 +483,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         return dict(D=Dd, a=a, o180=o180, s=s, col=col, sig=sig, late=late, over=over, **extra)
     def prev_me(d):                                        # последний конец месяца до дня d
         return max((j for j in me_sc if me_sc.get(j) is not None and M[j] <= f'{(d.replace(day=1) - dt.timedelta(1)):%Y-%m}'), default=iAug)
-    wk = None
+    wk = None; pre_since = None
     for d in DAYS:
         pts_day0 = pts
         pend = []; grace_d = False
@@ -485,10 +491,12 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             y_ = d - dt.timedelta(1); Dy = Dsim(y_)
             late_d = (aging(debits_upto(), y_, Dy)[0] if Dy > 100 else 0) - ((Tcap if Tcap is not None else T) or S['baseDays'])   # опоздание — против июньского срока, как на странице
             if late_d <= 0: gused = 0
-            elif late_d <= S['ptsCap'] and late_d <= gused + pts:
-                if late_d > gused: pend.append(f'−{late_d - gused}: дни на оплату, опаздывает {late_d} дн.'); pts -= late_d - gused; gused = late_d
-                grace_d = True                              # «шанс»: срок в понедельник не урезаем
-            elif gused: out_m.add(f'{d:%Y-%m}')             # дни закончились — «чёрный список»
+            else:
+                if late_d < gused: gused = late_d            # оплатил часть: новые дни опоздания снова стоят баллов
+                take = min(pts, late_d - gused)
+                if take > 0: pend.append(f'−{take}: дни на оплату, опаздывает {late_d} дн.'); pts -= take; gused += take
+                grace_d = late_d <= gused                   # «шанс»: клиент жёлтый, срок в понедельник не трогаем
+                if not grace_d and gused: out_m.add(f'{d:%Y-%m}')   # защита кончилась — «чёрный список»
         if d.weekday() == 0:                               # понедельник: правило срока и лимита по данным на вчера
             y = d - dt.timedelta(1)
             ip = prev_me(d) if prev_me(d) is not None else iAug
@@ -511,9 +519,16 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             s3w = sales_window(d - dt.timedelta(1), 30)   # покупки за 30 дн. (правило страницы: за 30 дн. ничего не купил — не повышаем)
             if pol == 'B': tw, lw, binfo = limits_b(d, st, one, s3w, use_points, U); gw = None
             else:
+                if cur != 1: pre_since = None
+                elif pre_since is None: pre_since = d - dt.timedelta(7)
+                e_ = d - dt.timedelta(1)                     # возврат с предоплаты: 3 месяца на предоплате, покупки в каждом из трёх месяцев, долга нет
+                back_d = (sales_window(e_, 91) / 3 if DAY_POINTS and cur == 1 and not nt and pre_since and (d - pre_since).days >= 91 and st['D'] <= 100
+                          and sales_window(e_, 30) > 50 and sales_between(e_ - dt.timedelta(60), e_ - dt.timedelta(30)) > 50
+                          and sales_between(e_ - dt.timedelta(91), e_ - dt.timedelta(60)) > 50 else None)
                 loyal_d = DAY_POINTS and st['col'] == 2 and all(me_col.get(j) == 2 for j in range(ip - S['loyalM'] + 1, ip + 1))   # зелёный 12 концов месяцев подряд и сейчас
                 T, cur, tw, lw = limits(c, (Tcap if Tcap is not None else T), cur, st['a'],   # срок каждую неделю считаем от июньского (не накапливаем урезание), как на странице
-                                           st['D'], U, one, st['col'], st['sig'], d, s3w, gw, grace=grace_d, loyal=loyal_d)
+                                           st['D'], U, one, st['col'], st['sig'], d, s3w, gw, grace=grace_d, loyal=loyal_d, G=gused if pa and DAY_POINTS else 0,
+                                          nc=dict(el=c['el'][ip] or 0, rs=c['rs'][ip] if c['rs'][ip] is not None else 99, rn=c['rn'][ip] or 0, s3m=sales_window(d - dt.timedelta(1), 91) / 3) if 'el' in c else None, back=back_d)
                 if Tcap is not None and T > Tcap: T = Tcap; tw = f'срок {Tcap} дн. — максимум (как в июне 2026), выше не поднимаем'
                 binfo = {}
                 end = d - dt.timedelta(1)
@@ -605,7 +620,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         if (TODAY - dd).days > 90: o90 += take
     if left > 0.005: o60 += left; o90 += left
     peak = max(Dsim(m) for m in MONDAYS)
-    return dict(pol=pol, ontime=ontime_real, o60=o60, o90=o90, peak=peak, k=k, src=src, T31=_ST.get(str(k), [None, None])[0], L31=_ST.get(str(k), [None, None])[1], weeks=weeks, end=dict(T=T, L=cur, pts=pts, **st), usual=usual_pay, trend=trend, theo=theo[0],
+    return dict(pol=pol, ontime=ontime_real, o60=o60, o90=o90, peak=peak, k=k, src=src, T31=_ST.get(c['n'], [None, None])[0], L31=_ST.get(c['n'], [None, None])[1], weeks=weeks, end=dict(T=T, L=cur, pts=pts, **st), usual=usual_pay, trend=trend, theo=theo[0],
                 assumed=sum(assumed.values()), removed=sum(removed.values()), sim=sum(simsale.values()),
                 real=sum(v for d, v in sale.items() if d >= dt.date(2026, 9, 1)),
                 recon=[(str(d), round(real_D[d]), round(CL[k]['d'][i] - CL[k]['tr'][i])) for d, i in MEND.items() if CL[k]['d'][i] is not None])

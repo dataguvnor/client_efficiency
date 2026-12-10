@@ -2,7 +2,7 @@
 """Проверка страницы «Профиль клиентов.html»: считает те же правила заново на Python (настройки по умолчанию)
 и сравнивает каждый месяц каждого клиента с тем, что посчитала страница (её скрипт запускается в Node через check_page.js).
 Запуск: python check_page.py [--profit]   (--profit — с прибылью в балле)   →   должно быть: worst score diff ≤ 0.01, colour differences 0, signal-count differences 0."""
-import json, re, sys, io, os, statistics, subprocess, tempfile
+import json, re, sys, io, os, math, statistics, subprocess, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFIT = '--profit' in sys.argv; ARGS = [a for a in sys.argv[1:] if a != '--profit']
 page = ARGS[0] if ARGS else os.path.join(os.path.dirname(HERE), 'Профиль клиентов.html')
@@ -15,7 +15,7 @@ h = io.open(page, encoding='utf-8').read()
 D = json.loads(re.search(r'const DATA = (.*?);\n', h, re.S).group(1))
 J = json.load(io.open(js_out, encoding='utf-8'))
 S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0, probation=1)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0, probation=1, baseDays=30, cutStep=10, capStep=10, capMin=9)
 if PROFIT: S['useProfit'] = 1
 wE = S['wE'] if S['useProfit'] else 0   # прибыль выключена — её вес 0, остальное растягиваем до 100
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
@@ -23,7 +23,10 @@ lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 def v(c, i): return {f: c[f][i] for f in FL}
 sc = [[None] * N for _ in CL]; col = [[None] * N for _ in CL]; sig = [[None] * N for _ in CL]
 lateF = [[False] * N for _ in CL]   # опоздал по сроку на конец месяца
-_pu = re.search(r'^const PUSED = (.*?);[ \t]*//', h, re.M); PUSED = (json.loads(_pu.group(1)) if _pu else None) or {}   # месяцы, когда тратились баллы поведения
+_pu = re.search(r'^const PUSED = (.*?);[ \t]*//', h, re.M); PUSED = (json.loads(_pu.group(1)) if _pu else None) or {}   # месяцы, когда баллов поведения хватило на опоздание
+def _const(name):
+    m_ = re.search(r'^const ' + name + r' = (.*?);[ \t]*//', h, re.M); return json.loads(m_.group(1)) if m_ else None
+PTS, PGR = _const('PTS'), _const('PGR') or {}   # баллы поведения сегодня и сколько уже списано на текущее опоздание: защита = PTS + PGR дней
 for i in range(N):
     ks = [k for k, c in enumerate(CL) if c['a'][i] is not None]
     ep = {k: CL[k]['gp'][i] * 12 / CL[k]['sp'][i] - S['rate'] / 100 * CL[k]['ad'][i] for k in ks}
@@ -44,22 +47,30 @@ for i in range(N):
         reg = S['wR'] * min(1, x['ac'] / x['sp'])
         tara = S['wT'] * ((1 - lin(x['ta'], S['taraFull'], S['taraZero'])) if x['tr'] > 100 else 1) if ht else 0
         raw = (pay + prof + grow + reg + tara) * 100 / (S['wP'] + wE + S['wG'] + S['wR'] + S['wT'])
-        c = CL[k]; late = c['tm'] > 0 and not c['nt'] and x['a'] > c['tm'] + S['termPlus']   # срок из 1С просрочен
+        c = CL[k]; mc = c.get('mc') or ''
+        # Опоздание: срок не задан — 30 дн.; L — дней сверх срока; G — дней защиты баллами поведения; X — дней без защиты
+        L = 0 if c['nt'] else max(0, x['a'] - (c['tm'] or S['baseDays']) - S['termPlus']); G = 0
+        if L and c['lm'] != 1 and mc:
+            if i == N - 1: G = (PTS.get(mc, 0) + PGR.get(mc, 0)) if PTS is not None else 0
+            elif M[i] in PUSED.get(mc, []): G = L
+        X = max(0, L - G); late = X > 0; gr = L > 0 and X == 0; st = math.ceil(X / S['cutStep'])
         dl = x['d'] - x['tr']; over = not c['nt'] and (dl > c['lm'] if c['lm'] > 1 else c['lm'] == 1 and dl > 100)   # долг сверх лимита из 1С
-        stuck = x['o'][BR.index(S['stuckDays'])] >= S['minUsd'] or late or over
-        lateF[k][i] = bool(late); used = PUSED.get(c.get('mc') or '', [])
-        prob = S['probation'] and i > 0 and lateF[k][i - 1] and not stuck and M[i - 1] not in used and M[i] not in used   # испытательный месяц
-        sc[k][i] = (min(raw, S['red'] - 1) if stuck else min(raw, S['green'] - 1) if prob else raw, stuck)
+        stuck0 = x['o'][BR.index(S['stuckDays'])] >= S['minUsd']; red = stuck0 or late or over
+        lateF[k][i] = bool(late)
+        prob = S['probation'] and i > 0 and lateF[k][i - 1] and not red   # испытательный месяц
+        cap = max(S['capMin'], S['red'] - 1 - S['capStep'] * (st - 1)) if late else S['red'] - 1 if red else S['green'] - 1 if gr or prob else None
+        sc[k][i] = (raw if cap is None else min(raw, cap), red, gr)
 for k, c in enumerate(CL):
     prev = None
     for i in range(N):
         if sc[k][i] is None: prev = None; continue
-        s, stuck = sc[k][i]
+        s, stuck, gr = sc[k][i]
         g, r_, b = S['green'], S['red'], S['buf']
         if prev == 2: g -= b; r_ -= b
         elif prev == 1: g += b; r_ -= b
         elif prev == 0: g += b; r_ += b
         cc = 0 if stuck else (2 if s >= g else 1 if s >= r_ else 0)
+        if gr: cc = min(1, cc)   # под защитой баллов поведения — не выше жёлтого
         col[k][i] = cc; prev = cc
         hist = [c['a'][j] for j in range(max(0, i - 12), i) if c['a'][j] is not None]
         usual = statistics.median(hist) if hist else None

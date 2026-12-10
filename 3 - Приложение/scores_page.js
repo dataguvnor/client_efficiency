@@ -21,7 +21,7 @@ const r1 = x => x === null || x === undefined ? null : Math.round(x * 10) / 10;
 const r2 = x => x === null || x === undefined ? null : Math.round(x * 100) / 100;
 const pack = (o, k, i) => {                // балл клиента k в точке i: [балл, цвет, [части], балл без «всегда красный», флаги, место по прибыли, сигналы]
   const r = o.RES[k]; if (r.sc[i] === null || r.sc[i] === undefined) return null;
-  return [r2(r.sc[i]), r.col[i], r.pt[i].map(r1), r2(r.raw[i]), (r.stuck[i] ? 1 : 0) + (r.late[i] ? 2 : 0) + (r.over[i] ? 4 : 0) + (r.prob[i] ? 8 : 0), r.pos[i], (r.sig[i] || []).join('; ')];
+  return [r2(r.sc[i]), r.col[i], r.pt[i].map(r1), r2(r.raw[i]), (r.stuck[i] ? 1 : 0) + (r.late[i] ? 2 : 0) + (r.over[i] ? 4 : 0) + (r.prob[i] ? 8 : 0) + (r.gr[i] ? 16 : 0), r.pos[i], (r.sig[i] || []).join('; ')];
 };
 const inputs = (o, k, i) => {              // числа, из которых получился балл: [ждёт оплаты, долг, тара $, тара дн., x6, y6, мес. с покупками, мес. с нами, долг старше 180 дн.]
   const c = o.CL[k]; if (c.a[i] === null || c.a[i] === undefined) return null;
@@ -32,7 +32,7 @@ const sum = v => v.S.wP + (+v.S.useProfit ? v.S.wE : 0) + v.S.wG + v.S.wR + v.S.
 const mx = v => { const s = sum(v), e = +v.S.useProfit ? v.S.wE : 0; return { ht: [v.S.wP, e, v.S.wG, v.S.wR, v.S.wT].map(w => r1(w * 100 / s)), no: [v.S.wP + v.S.wT, e, v.S.wG, v.S.wR, 0].map(w => r1(w * 100 / s)) }; };
 const out = { asof: DATA.asof, months: A.M, partial: !!DATA.partial, days: [], dayAsof: [],
   S: { green: S.green, red: S.red, buf: S.buf, payFull: S.payFull, payZero: S.payZero, gFull: S.gFull, gZero: S.gZero, stuckDays: S.stuckDays, minUsd: S.minUsd,
-       taraFull: S.taraFull, taraZero: S.taraZero, ptsMin: S.ptsMin, ptsAdd: S.ptsAdd, ptsCap: S.ptsCap, probation: +S.probation ? 1 : 0 },
+       taraFull: S.taraFull, taraZero: S.taraZero, ptsMin: S.ptsMin, ptsAdd: S.ptsAdd, ptsCap: S.ptsCap, probation: +S.probation ? 1 : 0, cutStep: S.cutStep, capStep: S.capStep, capMin: S.capMin, baseDays: S.baseDays },
   mx: [mx(A), mx(B)], cnt: A.M.map((x, i) => A.RES.filter(r => r.sc[i] !== null).length), cntD: [], clients: [] };
 const i26 = A.M.indexOf('2026-01'), closed = N - (DATA.partial ? 1 : 0);
 A.CL.forEach((c, k) => {
@@ -40,7 +40,7 @@ A.CL.forEach((c, k) => {
     if (i26 < 0 || i < i26 || i >= closed) return null;
     const s = A.RES[k].sc[i], spent = A.PUSED && c.mc && (A.PUSED[c.mc] || []).includes(x);   // в месяц с тратой +5 не даём
     if (s !== null && Math.floor(s) >= S.ptsMin && !spent) bal = Math.min(S.ptsCap, bal + S.ptsAdd); return bal; });
-  out.clients.push({ n: c.n, m: c.m || '', mc: c.mc || '', ht: c.ht ? 1 : 0, tm: c.tm || 0, lm: c.lm || 0, nt: c.nt ? 1 : 0, bp, bpn: A.PTS && c.mc && A.PTS[c.mc] !== undefined ? A.PTS[c.mc] : null,
+  out.clients.push({ n: c.n, m: c.m || '', mc: c.mc || '', ht: c.ht ? 1 : 0, tm: c.tm || S.baseDays, tm0: c.tm ? 0 : 1, lm: c.lm || 0, nt: c.nt ? 1 : 0, bp, bpn: A.PTS && c.mc && A.PTS[c.mc] !== undefined ? A.PTS[c.mc] : null,
     inp: A.M.map((x, i) => inputs(A, k, i)), v: [A.M.map((x, i) => pack(A, k, i)), A.M.map((x, i) => pack(B, k, i))], dinp: [], dv: [[], []] });
 });
 const idx = new Map(out.clients.map((c, k) => [c.n, k]));

@@ -71,7 +71,7 @@ if not ok:
 print('OK  логин найден (содержимое не показываем)')
 
 step('5. Выгрузка из 1С и сборка страницы (около минуты)')
-code, out = run([PY, 'refresh.py'], timeout=900)
+code, out = run([PY, 'refresh.py', '--nosend'], timeout=900)   # установка в понедельник не должна слать отчёт в Telegram
 print(out[-1500:])
 log = open(os.path.join(APP, 'refresh_log.txt'), encoding='utf-8', errors='replace').read().splitlines()[-6:]
 if code or not any('refresh finished' in l for l in log) or any('FAILED' in l.upper() for l in log):

@@ -9,7 +9,7 @@
   1. этот же Excel;
   2. Word: короткие письма менеджерам — что сделать с клиентом;
   3. Telegram: бот отправляет этот Excel со сводкой в группу менеджеров (настройка — _tg_bot.env, см. ниже).
-Срок: от срока в 1С на июнь 2026 (он же максимум); опаздывает — за каждые полные 10 дней опоздания минус 20% срока, кроме тех, у кого есть дни на оплату за баллы поведения (1 балл = 1 день). Лимит: раз в месяц — средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше обычной закупки (правила — в page.html, limits()).
+Срок: от срока в 1С на июнь 2026 (он же максимум); опаздывает без защиты баллами — сразу минус 20% срока и ещё 20% каждые 10 дней, кроме тех, у кого есть дни на оплату за баллы поведения (1 балл = 1 день). Лимит: раз в месяц — средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше обычной закупки (правила — в page.html, limits()).
 Запуск: python weekly.py (каждый день; отчёт — по понедельникам)  ·  python weekly.py --force (отчёт в любой день)."""
 import os, sys, json, subprocess, tempfile, collections, urllib.parse, datetime as dt, time
 if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
@@ -56,7 +56,8 @@ embed('WEEKP', 'null')
 # Баллы поведения (0–20) по главной карточке 1С: data/live/points.json.
 # Копятся: +5 за каждый закрытый конец месяца с баллом от 80 (не больше 20). Первый раз — по концам месяцев 2026 года.
 # Тратятся (решение встречи 10.12.2026): 1 балл = 1 день на оплату просрочки. Каждый день опоздания списывает 1 балл, пока баллов хватает
-# («шанс»: срок не урезаем). Баллов нет, закончились или опоздание больше 20 дн. — «чёрный список», баллы не списываем. Отгрузку баллы не открывают.
+# («шанс»: клиент жёлтый, срок не трогаем). Баллы закончились или их не было — «чёрный список»: сразу минус 20% срока, потом ещё 20% каждые 10 дней.
+# Отгрузку баллы не открывают.
 PTF = os.path.join(SC, 'data', 'live', 'points.json')
 PL = json.load(open(PTF, encoding='utf-8')) if os.path.exists(PTF) else None
 SNAPK = ('T', 'cur', 'nT', 'nL', 'tw', 'lw')
@@ -79,13 +80,13 @@ def pts_earn(rows, E_):
         if done: pl['me'][mc] = done
     return pl
 def late_days(x):
-    """Дней опоздания против срока, от которого считает страница (июнь 2026). Срок не задан, предоплата, «не проверяем» — 0."""
+    """Дней опоздания против срока, от которого считает страница (июнь 2026; не задан — 30). Предоплата и «не проверяем» — 0."""
     l = x['lim']
-    if not l or l['nt'] or l['pre'] or not l.get('TB'): return 0
+    if not l or l['nt'] or l['pre']: return 0
     return max(0, x['a'] - l['T0'])
-def pts_settle(pl, rows, cap):
-    """1 балл = 1 день на оплату: списываем по баллу за каждый день опоздания, пока баллов хватает. Возвращает, скольким списали.
-    pl['gr'] — сколько баллов уже ушло на текущее опоздание; pl['out'] — месяцы, когда дней на оплату не хватило."""
+def pts_settle(pl, rows):
+    """1 балл = 1 день на оплату без наказания: каждый день опоздания списывает 1 балл, пока баллы есть. Возвращает, скольким списали.
+    pl['gr'] — сколько баллов уже ушло на текущее опоздание (защита = gr + остаток); pl['out'] — месяцы, когда защита кончилась."""
     gr = pl.setdefault('gr', {}); out = pl.setdefault('out', {}); n = 0
     pl.pop('offers', None); pl.pop('exc', None)                                # правила до 10.12.2026 (баллы при покупке, «извинение»)
     by = {x['mc']: x for x in rows if x['mc'] and x['lim']}
@@ -95,21 +96,20 @@ def pts_settle(pl, rows, cap):
         if not late: continue
         used = gr.get(mc, 0); p = pl['pts'].get(mc, 0)
         if late < used: used = gr[mc] = late                                   # опоздание сократилось (оплатил часть): новые дни опоздания снова стоят баллов
-        if late > cap or late > used + p:                                      # дней не хватает — «чёрный список», баллы больше не списываем
-            if used:                                                           # дней не хватило: все месяцы этого опоздания — «не покрыто» (испытательный месяц остаётся)
-                d0 = str(today - dt.timedelta(days=late))
-                ms = {str(today)[:7]} | {e[0][:7] for e in pl['log'].get(mc, []) if e[1] < 0 and e[0] >= d0}
-                out[mc] = sorted(set(out.get(mc, [])) | ms)
-            continue
-        if late > used:
-            pl['pts'][mc] = p - (late - used); gr[mc] = late; n += 1
-            pl['log'].setdefault(mc, []).append([str(today), -(late - used), f'опаздывает на {late} дн.: дни на оплату'])
+        take = min(p, late - used)
+        if take > 0:
+            pl['pts'][mc] = p - take; used = gr[mc] = used + take; n += 1
+            pl['log'].setdefault(mc, []).append([str(today), -take, f'опаздывает на {late} дн.: дни на оплату'])
+        if late > used and used:                                               # защита кончилась: месяцы этого опоздания — «не покрыто»
+            d0 = str(today - dt.timedelta(days=late))
+            ms = {str(today)[:7]} | {e[0][:7] for e in pl['log'].get(mc, []) if e[1] < 0 and e[0] >= d0}
+            out[mc] = sorted(set(out.get(mc, [])) | ms)
     return n
 def pts_save(pl):
     tmpf = PTF + '.tmp'; json.dump(pl, open(tmpf, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmpf, PTF)
 _started = PL is None
 E0 = export(); PL = PL or {'me': {}, 'pts': {}, 'log': {}}
-_spent = pts_settle(PL, E0['rows'], E0['ptsCap'])   # сначала списываем дни опоздания,
+_spent = pts_settle(PL, E0['rows'])   # сначала списываем дни опоздания,
 PL = pts_earn(E0['rows'], E0)              # потом начисляем за закрытые месяцы: за месяц с тратой +5 не даём
 embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
 embed('PGR', json.dumps(PL['gr'], ensure_ascii=False, separators=(',', ':')))
@@ -141,15 +141,15 @@ dot = lambda s: s if s.endswith('.') else s + '.'
 
 def term_now(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] else 'не задан' if not l['T'] else l['T']
 def lim_now(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] else l['cur'] if l['cur'] else 'не задан'
-def lim_new(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] or l['nL'] == 1 else l['nL'] if l['nL'] is not None else 'не считаем'
-def term_new(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] else l['nT']
+def lim_new(l): return 'не проверяем' if l['nt'] else 'предоплата' if (l['pre'] and not l.get('back')) or l['nL'] == 1 else l['nL'] if l['nL'] is not None else 'не считаем'
+def term_new(l): return 'не проверяем' if l['nt'] else 'предоплата' if l['pre'] and not l.get('back') else l['nT']
 def cut(x):
     l = x['lim']
     if l['pre'] or l['nt']: return False
     return l['nT'] < l.get('T10', l['T0']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] < l['cur']) or (l['cur'] == 0 and l['nL'] is not None and l['D'] > l['nL'] and x['a'] > l['T0'])
 def raised(x):
     l = x['lim']
-    return (l['T'] and l['nT'] > l['T']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] > l['cur'])
+    return l.get('back') or (l['T'] and l['nT'] > l['T']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] > l['cur'])
 def arrow(a, b, money=False):
     f = (lambda v: usd(v) if isinstance(v, (int, float)) else v) if money else (lambda v: v)
     return str(f(a)) if a == b else f'{f(a)} → {f(b)}'
@@ -170,19 +170,21 @@ WRAP = Alignment(wrap_text=True, vertical='top'); MID = Alignment(horizontal='ce
 
 def t_change(l):
     if l['tDone']: return '✓ внесено'
+    if l.get('back'): return f"вернуть на кредит: {l['nT']} дн."
     if l['pre']: return 'предоплата — оставляем'
     if not l['T']: return f"внести {l['nT']} дн." if l['nT'] else 'только предоплата'
     d = l['nT'] - l['T']
     return 'без изменений' if not d else (f'короче на {-d} дн.' if l['nT'] else 'только предоплата') if d < 0 else f'длиннее на {d} дн.'
 def l_change(l):
     if l['lDone']: return '✓ внесено'
+    if l.get('back'): return f"вернуть на кредит: {usd(l['nL'])}"
     if l['pre']: return 'предоплата — оставляем'
     if l['nL'] is None: return 'не считаем'
     if l['nL'] == 1: return 'только предоплата'
     if not l['cur']: return f"внести {usd(l['nL'])}" + (' — долг уже больше' if l['D'] > l['nL'] else '')
     d = l['nL'] - l['cur']
     return 'без изменений' if not d else f'ниже на {usd(-d)}' if d < 0 else f'выше на {usd(d)}'
-def tone(t): return DONE if t.startswith('✓') else DOWN if t.startswith(('короче', 'ниже', 'только')) or 'долг уже больше' in t else UP if t.startswith(('длиннее', 'выше')) else None
+def tone(t): return DONE if t.startswith('✓') else DOWN if t.startswith(('короче', 'ниже', 'только')) or 'долг уже больше' in t else UP if t.startswith(('длиннее', 'выше', 'вернуть')) else None
 
 def limits_wb():
     wb = Workbook(); w = wb.active; w.title = 'Для 1С'
@@ -201,9 +203,9 @@ def limits_wb():
     sel.sort(key=lambda x: (0 if cut(x) else 1 if raised(x) else 2 if done(x) else 3, x['n']))
     for n, x in enumerate(sel):
         l = x['lim']; rr = 3 + n; tc, lc = t_change(l), l_change(l)
-        newL = 1 if l['pre'] or l['nL'] == 1 else l['nL'] if l['nL'] is not None else '—'
+        newL = 1 if (l['pre'] and not l.get('back')) or l['nL'] == 1 else l['nL'] if l['nL'] is not None else '—'
         vals = [x['mc'], x['mcn'], x['grp'] or '', x['m'] or '—', f"{GL[x['col']]} {COLW[x['col']]}",
-                term_now(l), 0 if l['pre'] else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc,
+                term_now(l), 0 if l['pre'] and not l.get('back') else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc,
                 '' if l.get('P') is None else f"{l['P']}. {l['can']['t']}" if l.get('can') else l['P']]
         for j, v in enumerate(vals, 1):
             c = w.cell(rr, j, v); c.border = BOX; c.alignment = MID if j in (1, 5, 6, 7) else WRAP

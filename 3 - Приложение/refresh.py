@@ -8,7 +8,7 @@
 Запускается задачей Windows «SamPlast client score refresh» каждый день в 06:00 или файлом «Обновить из 1С.bat».
 Если шаг не прошёл, старая страница остаётся как была, а причина пишется в refresh_log.txt.
 Старое приложение «Живой балл» (папки 1, 2, 4 и build_app.py) больше не обновляется."""
-import os, sys, subprocess, datetime as dt, time
+import os, sys, subprocess, datetime as dt, time, shutil
 if os.name != 'nt': os.environ['TZ'] = 'Asia/Tashkent'; time.tzset()   # сервер может жить по UTC: даты и время — по Ташкенту
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, 'refresh_log.txt')
@@ -22,12 +22,17 @@ def log(msg):
 def main():
     t0 = time.time(); log('refresh started')
     env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    nosend = ['--nosend'] if '--nosend' in sys.argv else []   # setup.py: собрать всё, но в Telegram не слать
+    # score.py пересобирает страницу, weekly.py дописывает в неё баллы, предложение недели и Excel. Упал шаг после score.py — возвращаем прежнюю страницу целиком.
+    page = os.path.join(os.path.dirname(HERE), 'Профиль клиентов.html'); keep = page + '.prev'
+    if os.path.exists(page): shutil.copy2(page, keep)
     for folder, script in STEPS:
         t = time.time()
-        r = subprocess.run([sys.executable, script], cwd=folder, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        r = subprocess.run([sys.executable, script] + (nosend if script == 'weekly.py' else []), cwd=folder, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
         tail = [l for l in (r.stdout + '\n' + r.stderr).strip().splitlines() if l.strip()][-3:]
         if r.returncode != 0:
             log(f'FAILED at {script}: ' + ' | '.join(tail)[-600:])
+            if os.path.exists(keep): shutil.copy2(keep, page)
             log('the page was NOT updated; the previous version stays')
             return 1
         key = [l for l in (r.stdout or '').splitlines() if l.startswith(('pulled', 'reconciliation', 'scored', 'asof', 'week proposal', '1C file', 'weekly', 'telegram'))]
