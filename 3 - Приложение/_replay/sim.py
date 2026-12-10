@@ -459,8 +459,11 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         usual = statistics.median(hist) if hist else None
         sig = []
         if usual is not None and a >= S['sAge'] and a >= usual + S['sPlus'] and o30 >= S['minUsd']: sig.append('платит медленнее')
-        if y3 > 0 and 100 * x3s / y3 < S['sVol'] and rvs >= 12000: sig.append('покупает меньше')
-        if sc3 is not None and extra.get('credit_score', s) - sc3 <= -S['sDrop']: sig.append('балл упал')
+        # как на странице (10.12.2026): «покупает меньше» — мало и за 3, и за 6 месяцев; «балл упал» — только пока не растёт к прошлому концу месяца
+        y6_ = c['y6'][i_parts]
+        if y3 > 0 and 100 * x3s / y3 < S['sVol'] and rvs >= 12000 and not (y6_ and y6_ > 0 and 100 * x6s / y6_ >= 100): sig.append('покупает меньше')
+        s_now = extra.get('credit_score', s); s_prev = me_sc.get(i_parts - 1) if M[i_parts] in [M[j] for j in MEND.values()] and d in MEND else me_sc.get(i_parts)
+        if sc3 is not None and s_now - sc3 <= -S['sDrop'] and not (s_prev is not None and s_now > s_prev): sig.append('балл упал')
         return dict(D=Dd, a=a, o180=o180, s=s, col=col, sig=sig, late=late, over=over, **extra)
     def prev_me(d):                                        # последний конец месяца до дня d
         return max((j for j in me_sc if me_sc.get(j) is not None and M[j] <= f'{(d.replace(day=1) - dt.timedelta(1)):%Y-%m}'), default=iAug)

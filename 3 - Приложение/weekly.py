@@ -235,7 +235,7 @@ for m in sorted(by):
                      ('Самая старая неоплаченная отгрузка ждёт', f"{x['a']} дн." + (f" (обычно {round(x['usual'])})" if x['usual'] is not None else '')),
                      ('Срок оплаты в 1С: сейчас → предлагаем', str(arrow(term_now(l), term_new(l))) + (' дн.' if isinstance(term_new(l), int) else '')),
                      ('Лимит долга в 1С: сейчас → предлагаем', str(arrow(lim_now(l), lim_new(l), True))),
-                     ('Прибыль за последние 12 мес.', usd(x['ep']) + (f" (после отката {usd(x['ok'])})" if x['ok'] else '')),
+                     *([('Прибыль за последние 12 мес.', usd(x['ep']) + (f" (после отката {usd(x['ok'])})" if x['ok'] else ''))] if E.get('useProfit') else []),
                      ('Покупки за 3 мес. к тем же месяцам год назад', 'год назад не покупал' if x['g3'] is None else f"{round(x['g3'])}%"),
                      (f'Прогноз на {H} мес.', f"{x['fc']['txt']}, уверенность {round(100 * x['fc']['p'])}%" if x['fc'] else '—')]:
             c = t.add_row().cells; c[0].text = a; c[1].text = b

@@ -61,9 +61,10 @@ for k, c in enumerate(CL):
         usual = statistics.median(hist) if hist else None
         x = v(c, i); cnt = 0
         if usual is not None and x['a'] >= S['sAge'] and x['a'] >= usual + S['sPlus'] and x['o'][0] >= S['minUsd']: cnt += 1
-        if x['y3'] > 0 and 100 * x['x3'] / x['y3'] < S['sVol'] and x['rv'] >= 12000: cnt += 1
+        if x['y3'] > 0 and 100 * x['x3'] / x['y3'] < S['sVol'] and x['rv'] >= 12000 and not (x['y6'] > 0 and 100 * x['x6'] / x['y6'] >= 100): cnt += 1   # и за 6 мес. меньше прошлого года
         s3 = sc[k][i - 3][0] if i >= 3 and sc[k][i - 3] is not None else None
-        if s3 is not None and s - s3 <= -S['sDrop']: cnt += 1
+        s1 = sc[k][i - 1][0] if i >= 1 and sc[k][i - 1] is not None else None
+        if s3 is not None and s - s3 <= -S['sDrop'] and not (s1 is not None and s > s1): cnt += 1   # упал и не растёт
         sig[k][i] = cnt
 worst, cdiff, sdiff, n = 0, 0, 0, 0
 for k, c in enumerate(CL):

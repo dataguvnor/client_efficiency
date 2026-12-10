@@ -113,6 +113,7 @@ const DEF = {
   green: 70, red: 50, buf: 5,       // Цвет: зелёный от 70, красный ниже 50; меняется, только если балл ушёл за черту на 5
   stuckDays: 180, minUsd: 1000,     // Застрявшие деньги: долг старше 180 дней больше $1000 — всегда красный
   sAge: 30, sPlus: 15, sVol: 50, sDrop: 10,  // Сигналы «пошёл не туда»
+  growT: 5, growUsd: 5000,          // «Растёт»: считаем ростом, только если год назад за те же 6 мес. было не меньше 5 т (у кого тонн нет — $5 000)
   H: 3,                             // Прогноз: на сколько месяцев вперёд
   cut: 20, raiseT: 20, tMonths: 1, maxTerm: 62, baseDays: 30, ordN: 1, baseYear: 2025,   // Срок и лимит (письмо и понедельничный отчёт): см. limits(); baseYear — год, средний долг которого — база лимита
   idleDays: 30, ptsMin: 80, ptsAdd: 5, ptsCap: 20, ptsExc: 10, ptsExcDays: 10, ptsBig: 20, ptsUp: 20,   // Баллы поведения: +5 за конец месяца с баллом от 80 (не больше 20); 10 — «извинение» до 10 дн. опоздания; 20 — срок или лимит +20%
@@ -167,13 +168,15 @@ function colorOf(score, prev) {
   return score >= g ? 2 : score >= r ? 1 : 0;
 }
 // Сигналы «пошёл не туда» на одну дату
-function signals(v, usual, score3, score) {
+function signals(v, usual, score3, score, score1) {   // score1 — балл месяц назад
   const out = [];
   if (usual !== null && v.a >= S.sAge && v.a >= usual + S.sPlus && v.o[0] >= S.minUsd)
     out.push(`платит медленнее: отгрузка ждёт оплаты ${v.a} дн., обычно ${Math.round(usual)}`);
-  const g3 = pctOf(v.x3, v.y3);
-  if (g3 !== null && g3 < S.sVol && v.rv >= 12000) out.push(`покупает меньше: за 3 месяца ${Math.round(g3)}% от прошлого года`);
-  if (score3 !== null && score3 !== undefined && score - score3 <= -S.sDrop) out.push(`балл упал на ${Math.round(score3 - score)} за 3 месяца`);
+  // Покупает меньше — только если мало и за 3, и за 6 месяцев: кто закупился вперёд (за полгода больше прошлого года), не «пошёл не туда».
+  const g3 = pctOf(v.x3, v.y3), g6 = pctOf(v.x6, v.y6);
+  if (g3 !== null && g3 < S.sVol && v.rv >= 12000 && (g6 === null || g6 < 100)) out.push(`покупает меньше: за 3 месяца ${Math.round(g3)}% от прошлого года` + (g6 === null ? '' : `, за 6 месяцев ${Math.round(g6)}%`));
+  // Балл упал — только пока не начал расти: если сегодня балл выше, чем месяц назад, клиент уже восстанавливается.
+  if (score3 !== null && score3 !== undefined && score - score3 <= -S.sDrop && !(score1 !== null && score1 !== undefined && score > score1)) out.push(`балл упал на ${Math.round(score3 - score)} за 3 месяца и не растёт`);
   return out;
 }
 const median = a => { if (!a.length) return null; const s = [...a].sort((p, q) => p - q), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
@@ -205,7 +208,7 @@ function compute() {
       r.run[i] = i > 0 && r.col[i - 1] === r.col[i] ? r.run[i - 1] + 1 : 1;          // сколько месяцев подряд в этом цвете
       const h = []; for (let j = Math.max(0, i - 12); j < i; j++) if (c.a[j] !== null) h.push(c.a[j]);
       r.usual[i] = median(h);
-      r.sig[i] = signals(V(c, i), r.usual[i], i >= 3 ? r.sc[i - 3] : null, r.sc[i]);
+      r.sig[i] = signals(V(c, i), r.usual[i], i >= 3 ? r.sc[i - 3] : null, r.sc[i], i >= 1 ? r.sc[i - 1] : null);
     }
   });
   return R;
@@ -379,13 +382,14 @@ function advice(k, i = NOW) {
   if (col === 2) {
     if (r.sig[i].length) return { kind: 'warn', t: 'Сигнал: ' + r.sig[i].join('; ') + '. Узнать причину сейчас, пока не стал жёлтым.' };
     const g = pctOf(v.x6, v.y6);
-    if (g !== null && g >= 110 && v.a <= 30) return { kind: 'grow', t: `Растёт: за 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад. Платит вовремя — можно предлагать больше.` };
+    if (g !== null && g >= 110 && v.a <= 30 && v.y6 >= (c.t ? S.growT : S.growUsd)) return { kind: 'grow', t: `Растёт: за 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад. Платит вовремя — можно предлагать больше.` };
+    if (!(v.s3 > 0)) return { kind: 'quiet', t: 'Долга нет, но за 3 месяца ничего не купил. Узнать, будет ли покупать дальше.' };
     const w = weakest(k, i);
     return { kind: 'ok', t: 'Всё в порядке.' + (w.share >= 0.4 ? ' Можно лучше: ' + w.txt + '.' : '') };
   }
   let streak = 0; for (let j = LAST; j >= 0 && r.col[j] === 0; j--) streak++;
-  if (col === 0 && streak >= 6 && (r.ep[i] <= 0 || r.stuck[i]))
-    return { kind: 'stop', t: `Красный ${streak} мес. подряд, ` + (r.ep[i] <= 0 ? `прибыли нет (${usd(r.ep[i])} за 12 мес.)` : `деньги застряли (${usd(olderThan(v, S.stuckDays))} старше ${S.stuckDays} дн.)`) +
+  if (col === 0 && streak >= 6 && ((WE() && r.ep[i] <= 0) || r.stuck[i]))   // прибыль выключена — только застрявшие деньги
+    return { kind: 'stop', t: `Красный ${streak} мес. подряд, ` + (WE() && r.ep[i] <= 0 ? `прибыли нет (${usd(r.ep[i])} за 12 мес.)` : `деньги застряли (${usd(olderThan(v, S.stuckDays))} старше ${S.stuckDays} дн.)`) +
       '. Кандидат на прекращение: ' + (c.d[i] > 100 ? `вернуть долг ${usd(c.d[i])} и решить, работать ли дальше.` : 'долга нет — решить, работать ли дальше.') };
   const opts = whatIf(k, i), ok = opts.find(o => o.col === 2);
   if (ok) return { kind: 'fix', t: `Чтобы стать зелёным: оплатить ${usd(ok.amt)} (${ok.days ? 'долг старше ' + ok.days + ' дн.' : 'весь долг'}) → балл ${bal(ok.sc)}.` };
@@ -467,6 +471,14 @@ function scoreCell(k) {
   const r = RES[k], b = r.sc[P3()];
   return `<span class="nw">${badge(r.col[NOW], r.sc[NOW])}${trend(r.sc[NOW], b, 1, () => 5)}</span>` + (b === null || b === undefined ? '' : was(bal(b)));
 }
+// Прибыль выключена (useProfit 0) — прибыль на странице не показываем нигде: вместо столбца «Прибыль» — «Покупки за 3 мес.» к тем же месяцам год назад.
+function buyCell(k) {
+  const r = RES[k], v = V(CL[k], NOW), g = pctOf(v.x3, v.y3), low = r.col[NOW] === 2 && r.sig[NOW].find(s => s.startsWith('покупает'));
+  const top = g === null ? (v.x3 > 0 ? 'новый' : '—') : `${g < S.sVol ? payArr('r', 45) : g >= 100 ? payArr('g', -45) : payArr('n', 0)}<b${low ? ' class="bad"' : ''}>${Math.round(g)}%</b>`;
+  return `<span class="nw"${low ? ` title="${esc(low)}"` : ''}>${top}</span><span class="mg">за 3 мес. ${usd(v.s3)}</span>`;
+}
+const valCol = () => WE() ? [hd('Прибыль за 12 мес.', profSub()), profitCell, 1] : [hd('Покупки за 3 мес.', 'к тем же месяцам год назад'), buyCell, 1];
+const bySize = (a, b) => WE() ? RES[b].ep[NOW] - RES[a].ep[NOW] : (CL[b].rv[NOW] || 0) - (CL[a].rv[NOW] || 0);   // сверху — самые прибыльные; без прибыли — самые крупные по выручке
 function profitCell(k) {
   const r = RES[k], b = r.ep[P3()], low = r.col[NOW] === 2 && r.sig[NOW].find(s => s.startsWith('покупает'));
   return `<span class="nw">${trend(r.ep[NOW], b, 1, x => Math.max(1000, 0.1 * Math.abs(x)))}${usd(r.ep[NOW])}</span>` + (b === null || b === undefined ? '' : was(usd(b))) +
@@ -477,7 +489,7 @@ function debtCell(k) {
   return `<span class="nw">${b === null || b === undefined ? '' : trend(pos(c.d[NOW]), pos(b), -1, x => Math.max(1000, 0.1 * x))}${dbt(c.d[NOW])}</span>` + (b === null || b === undefined ? '' : was(dbt(b)));
 }
 const arrowsNote = () => `<div class="sub" style="margin-top:10px">Стрелки у чисел: ${payArr('g', -45)} стало лучше, ${payArr('r', 45)} хуже, ${payArr('n', 0)} почти так же.
-  Балл, прибыль и долг сравниваем с концом ${RUG[+M[P3()].slice(5) - 1]} (3 мес. назад, число под стрелкой), дни оплаты — с обычными для клиента.</div>`;
+  ${WE() ? 'Балл, прибыль и долг' : 'Балл и долг'} сравниваем с концом ${RUG[+M[P3()].slice(5) - 1]} (3 мес. назад, число под стрелкой), дни оплаты — с обычными для клиента.</div>`;
 function wm(k, word, ang) {
   const r = RES[k]; if (r.col[NOW] !== 2) return '';
   const s = r.sig[NOW].find(x => x.startsWith(word)); if (!s) return '';
@@ -505,23 +517,27 @@ function section(id, title, note, ks, cols) {
 /* ----- Сегодня ----- */
 function todayView() {
   const cnt = [0, 0, 0], ep = [0, 0, 0], debt = [0, 0, 0], all = [];
-  CL.forEach((c, k) => { const r = RES[k]; if (r.col[NOW] === null) return; all.push(k); cnt[r.col[NOW]]++; ep[r.col[NOW]] += r.ep[NOW]; debt[r.col[NOW]] += Math.max(0, c.d[NOW]); });
+  CL.forEach((c, k) => { const r = RES[k]; if (r.col[NOW] === null) return; all.push(k); cnt[r.col[NOW]]++; ep[r.col[NOW]] += WE() ? r.ep[NOW] : (c.rv[NOW] || 0); debt[r.col[NOW]] += Math.max(0, c.d[NOW]); });
   let h = arrowsNote() + '<div class="tiles">' + [2, 1, 0].map(col => `<div class="tile ${CLS[col]}" data-f="${col}" tabindex="0">${badge(col)}<div class="v">${cnt[col]}</div>
-    <div class="d">прибыль за 12 мес. ${usdk(ep[col])} · долг сегодня ${usdk(debt[col])}</div></div>`).join('') + '</div>';
-  const byEp = (a, b) => RES[b].ep[NOW] - RES[a].ep[NOW];
+    <div class="d">${WE() ? 'прибыль' : 'выручка'} за 12 мес. ${usdk(ep[col])} · долг сегодня ${usdk(debt[col])}</div></div>`).join('') + '</div>';
+  const byEp = bySize;
   const cols = [[hd('Балл сегодня', 'из 100'), scoreCell], ['Клиент', whoW], [hd('Цвет по месяцам', '12 мес. и сегодня (в рамке)'), strip],
-    [hd('Прогноз на ' + S.H + ' мес.', fcSub), fcCell], [hd('Ждёт оплаты', 'самая старая неоплаченная отгрузка'), payCell, 1], [hd('Прибыль за 12 мес.', profSub()), profitCell, 1], ['Долг сегодня', debtCell, 1]];
-  const warn = all.filter(k => RES[k].col[NOW] === 2 && RES[k].sig[NOW].length).sort(byEp);
+    [hd('Прогноз на ' + S.H + ' мес.', fcSub), fcCell], [hd('Ждёт оплаты', 'самая старая неоплаченная отгрузка'), payCell, 1], valCol(), ['Долг сегодня', debtCell, 1]];
+  const isBuy = s => s.startsWith('покупает'), gw = all.filter(k => RES[k].col[NOW] === 2 && RES[k].sig[NOW].length);
+  const warn = gw.filter(k => !RES[k].sig[NOW].every(isBuy)).sort((a, b) => CL[b].d[NOW] - CL[a].d[NOW]);   // вопрос денег: сверху — у кого долг больше
+  const warnBuy = gw.filter(k => RES[k].sig[NOW].every(isBuy)).sort(byEp);                                      // вопрос продаж: сверху — самые крупные
   const fix = all.filter(k => RES[k].col[NOW] < 2).sort((a, b) => (ADV[b].kind === 'stop') - (ADV[a].kind === 'stop') || CL[b].d[NOW] - CL[a].d[NOW]);
   const grow = all.filter(k => RES[k].col[NOW] === 2 && ADV[k].kind === 'grow').sort(byEp);
   const nStop = fix.filter(k => ADV[k].kind === 'stop').length;
-  h += section('warn', '1. Зелёные, которые пошли не туда', `Сейчас зелёные, но уже что-то пошло не так: ждут оплаты дольше обычного ${payArr('r', -45)}, покупают меньше, чем год назад (красная строка под прибылью), или балл упал на 10+ за 3 месяца. Узнать причину, пока клиент не стал жёлтым.`, warn, cols);
-  h += section('fix', '2. Жёлтые и красные: вывести в зелёный или прекратить', (nStop ? (nStop === 1 ? 'Первый — кандидат' : `Первые ${nStop} — кандидаты`) +
-    ' на прекращение: красные полгода и дольше, без прибыли или с застрявшими деньгами. Дальше — по размеру долга.' : 'По размеру долга.') +
+  h += section('warn', '1. Зелёные, которые стали платить хуже', `Вопрос денег. Ждут оплаты заметно дольше обычного ${payArr('r', -45)}, или балл упал на ${S.sDrop}+ за 3 месяца и не растёт. Кто уже восстанавливается, сюда не попадает. Сверху — у кого долг больше.`, warn, cols);
+  h += section('warn2', '2. Зелёные, которые покупают меньше', `Вопрос продаж. За 3 месяца купили меньше ${S.sVol}% от прошлого года и за 6 месяцев тоже меньше (${WE() ? 'красная строка под прибылью' : 'красное число в столбце «Покупки»'}). Кто закупился вперёд, сюда не попадает. Узнать причину.`, warnBuy, cols);
+  h += section('fix', '3. Жёлтые и красные: вывести в зелёный или прекратить', (nStop ? (nStop === 1 ? 'Первый — кандидат' : `Первые ${nStop} — кандидаты`) +
+    ' на прекращение: красные полгода и дольше, ' + (WE() ? 'без прибыли или ' : '') + 'с застрявшими деньгами. Дальше — по размеру долга.' : 'По размеру долга.') +
     ' Что нужно, чтобы клиент стал зелёным, — в его карточке: нажмите на имя.', fix, cols);
   const ok = all.filter(k => RES[k].col[NOW] === 2 && ADV[k].kind === 'ok').sort(byEp);
-  h += section('grow', '3. Зелёные, которые идут правильно: помочь расти', 'Платят быстро (до 30 дней) и за 6 мес. купили на 10%+ больше, чем год назад. Им можно предлагать больше.', grow, cols);
-  h += section('ok', '4. Зелёные ровные: держать', 'Сигнала нет, но и не растут на 10%: платят в срок, покупают примерно как год назад. Держать связь, следить за сигналом. Сверху — самые прибыльные.', ok, cols);
+  h += section('grow', '4. Зелёные, которые растут: помочь расти', `Платят быстро (до 30 дней) и за 6 мес. купили на 10%+ больше, чем год назад, — и год назад это были заметные покупки (от ${S.growT} т или $${S.growUsd}). Им можно предлагать больше.`, grow, cols);
+  h += section('ok', '5. Зелёные ровные: держать', 'Покупали за последние 3 месяца, сигнала нет. Держать связь. Сверху — самые ' + (WE() ? 'прибыльные' : 'крупные по выручке') + '.', ok, cols);
+  h += section('quiet', '6. Зелёные, которые затихли', 'Долга нет, поэтому зелёные, — но за 3 месяца ничего не купили. Узнать, будут ли покупать дальше. Сверху — самые ' + (WE() ? 'прибыльные' : 'крупные по выручке') + ' за год.', all.filter(k => RES[k].col[NOW] === 2 && ADV[k].kind === 'quiet').sort(byEp), cols);
   return h;
 }
 /* ----- Все клиенты ----- */
@@ -532,16 +548,16 @@ function listView() {
   let h = `<div class="chips">` + [['all', 'Все ' + ks.length], ['2', badge(2) + ' ' + cnt[2]], ['1', badge(1) + ' ' + cnt[1]], ['0', badge(0) + ' ' + cnt[0]], ['quiet', 'Не покупают год · ' + DATA.quiet.length]]
     .map(([f, t]) => `<span class="chip${st.filter === f ? ' on' : ''}" data-f="${f}">${t}</span>`).join('') +
     `<select id="mgr"><option value="">Все менеджеры</option>${mgrs.map(m => `<option${m === st.mgr ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>
-     <input id="q" type="search" placeholder="Поиск клиента" value="${esc(st.q)}"> <button id="csv" title="Все оценённые клиенты с баллом, частями, долгом и прибылью — файл Excel">⬇ Все клиенты в Excel</button></div>`;
+     <input id="q" type="search" placeholder="Поиск клиента" value="${esc(st.q)}"> <button id="csv" title="Все оценённые клиенты с баллом, частями и долгом — файл Excel">⬇ Все клиенты в Excel</button></div>`;
   if (st.filter === 'quiet') return h + quietView();
   let sel = ks.filter(k => (st.filter === 'all' || RES[k].col[NOW] === +st.filter) && (!st.mgr || CL[k].m === st.mgr) && (!st.q || CL[k].n.toLowerCase().includes(st.q.toLowerCase())));
-  const key = { name: k => CL[k].n, sc: k => RES[k].sc[NOW], ep: k => RES[k].ep[NOW], d: k => CL[k].d[NOW], a: k => CL[k].a[NOW] ?? -1, fc: k => FC[k] ? 2 * FC[k].p[0] + FC[k].p[1] : -1 }[st.sort];   // прогноз: сверху — у кого хуже
+  const key = { name: k => CL[k].n, sc: k => RES[k].sc[NOW], ep: k => WE() ? RES[k].ep[NOW] : (CL[k].rv[NOW] || 0), d: k => CL[k].d[NOW], a: k => CL[k].a[NOW] ?? -1, fc: k => FC[k] ? 2 * FC[k].p[0] + FC[k].p[1] : -1 }[st.sort];   // прогноз: сверху — у кого хуже
   sel.sort((a, b) => { const x = key(a), y = key(b); return (typeof x === 'string' ? x.localeCompare(y) : x - y) * st.dir; });
   const th = (t, s, n, sub) => `<th class="s${n ? ' n' : ''}" data-s="${s}">${t}${st.sort === s ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}${sub ? `<span class="hs">${sub}</span>` : ''}</th>`;
-  return h + arrowsNote() + `<div class="sub">Нажмите на клиента — откроется его карточка: из чего балл и что делать. Сначала самые выгодные (по прибыли за последние 12 мес.).</div><div class="card" style="padding:4px 8px"><table><tr>
-    ${th('Клиент', 'name')}${th('Балл сегодня', 'sc', 0, 'из 100')}<th>${hd('Цвет по месяцам', '12 мес. и сегодня (в рамке)')}</th>${th('Прогноз на ' + S.H + ' мес.', 'fc', 0, fcSub)}${th('Ждёт оплаты', 'a', 1, 'самая старая неоплаченная отгрузка')}${th('Прибыль за 12 мес.', 'ep', 1, profSub())}${th('Долг сегодня', 'd', 1)}</tr>` +
+  return h + arrowsNote() + `<div class="sub">Нажмите на клиента — откроется его карточка: из чего балл и что делать. Сначала самые ${WE() ? 'выгодные (по прибыли за последние 12 мес.)' : 'крупные (по выручке за последние 12 мес.)'}.</div><div class="card" style="padding:4px 8px"><table><tr>
+    ${th('Клиент', 'name')}${th('Балл сегодня', 'sc', 0, 'из 100')}<th>${hd('Цвет по месяцам', '12 мес. и сегодня (в рамке)')}</th>${th('Прогноз на ' + S.H + ' мес.', 'fc', 0, fcSub)}${th('Ждёт оплаты', 'a', 1, 'самая старая неоплаченная отгрузка')}${WE() ? th('Прибыль за 12 мес.', 'ep', 1, profSub()) : th('Покупки за 3 мес.', 'ep', 1, 'к тем же месяцам год назад')}${th('Долг сегодня', 'd', 1)}</tr>` +
     sel.map(k => `<tr class="c" data-k="${k}" tabindex="0"><td>${whoW(k)}</td><td>${scoreCell(k)}</td><td>${strip(k)}</td><td>${fcCell(k)}</td>
-      <td class="n">${payCell(k)}</td><td class="n">${profitCell(k)}</td><td class="n">${debtCell(k)}</td></tr>`).join('') + '</table></div>';
+      <td class="n">${payCell(k)}</td><td class="n">${(WE() ? profitCell : buyCell)(k)}</td><td class="n">${debtCell(k)}</td></tr>`).join('') + '</table></div>';
 }
 function quietView() {
   const q = DATA.quiet.filter(x => (!st.mgr || x.m === st.mgr) && (!st.q || x.n.toLowerCase().includes(st.q.toLowerCase())));
@@ -566,7 +582,7 @@ function cardView(k) {
   const txt = [
     (v.a ? `Самая старая неоплаченная отгрузка ждёт оплаты <b>${v.a} дн.</b>${r.usual[i] !== null ? ` (обычно у клиента ${Math.round(r.usual[i])} дн.)` : ''}. Долг сегодня ${usd(c.d[i])}${v.tr > 100 ? ` (из него за тару ${usd(v.tr)})` : ''}, без тары старше 30 дней ${usd(c.o[i][0])}. За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`
       : `Неоплаченных отгрузок нет (долг до $100 не считаем). За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`) + ' ' + termTxt(c) + ptsTxt(k),
-    `Прибыль за последние 12 мес. <b>${usd(r.ep[i])}</b>: выручка минус себестоимость${v.ok ? ` минус откат снабженцу ${usd(v.ok)}` : ''} ${usd(v.gp * 12 / v.sp)}${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес., пересчитано на год)' : ''}, минус ${S.rate}% годовых на средний долг ${usd(v.ad)}. <b>${Math.round(r.pos[i])}-е место из ${r.n[i]}</b>.`,
+    !WE() ? '' : `Прибыль за последние 12 мес. <b>${usd(r.ep[i])}</b>: выручка минус себестоимость${v.ok ? ` минус откат снабженцу ${usd(v.ok)}` : ''} ${usd(v.gp * 12 / v.sp)}${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес., пересчитано на год)' : ''}, минус ${S.rate}% годовых на средний долг ${usd(v.ad)}. <b>${Math.round(r.pos[i])}-е место из ${r.n[i]}</b>.`,
     g6 === null ? (v.x6 > 0 ? 'Год назад в эти месяцы не покупал — новый клиент.' : 'Ни сейчас, ни год назад в эти 6 месяцев не покупал.') :
       `За 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад — <b>${Math.round(g6)}%</b>.`,
     `Покупки в <b>${v.ac} мес. из ${v.sp}</b>${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес.)' : ''}.`,
@@ -579,7 +595,7 @@ function cardView(k) {
   ${r.stuck[i] ? `<div class="card warn">Деньги застряли: долг старше ${S.stuckDays} дней — ${usd(olderThan(v, S.stuckDays))}. Поэтому клиент красный (без этого правила балл был бы ${bal(r.raw[i])}).</div>` : ''}
   <div class="big3">
     <div class="card"><div class="sub">С самим собой</div>3 мес. назад: ${ago(i - 3)}<br>Год назад: ${ago(i - 12)}</div>
-    <div class="card"><div class="sub">С другими клиентами</div>Балл лучше, чем у <b>${pc(better)}</b> клиентов.<br>По прибыли — <b>${Math.round(r.pos[i])}-е место</b> из ${r.n[i]}.</div>
+    <div class="card"><div class="sub">С другими клиентами</div>Балл лучше, чем у <b>${pc(better)}</b> клиентов.${WE() ? `<br>По прибыли — <b>${Math.round(r.pos[i])}-е место</b> из ${r.n[i]}.` : ''}</div>
     <div class="card"><div class="sub">Что делать</div>${esc(ad.t)}</div>
   </div>
   <h2>Из чего балл</h2><div class="card"><div class="parts">` +
@@ -697,7 +713,7 @@ function rulesView() {
     Число — насколько программа уверена: <span class="fc">${arrow(2, 1, 24)}<b>61%</b></span> у зелёного клиента значит «станет жёлтым»: раньше так вышло у 61 из 100 похожих клиентов.
     Похожие — какие, сказано в разделе «Прогноз» ниже; история — с ${from}. Как прогноз сбывался — на вкладке «Проверка прогноза».</p>
     <p><b>Ждёт оплаты</b> — сколько дней ждёт оплаты самая старая неоплаченная отгрузка (без тары). Под числом — «обычно» у этого клиента и срок оплаты ${BASE ? `из карточки 1С на ${BASE} (он же максимум срока)` : 'из карточки 1С'}.</p>
-    <p><b>Прибыль за 12 мес.</b> — не календарный год, а последние 12 месяцев по сегодняшний день: выручка минус себестоимость, минус откат снабженцу, минус ${S.rate}% годовых на средний долг клиента.</p>
+    ${WE() ? `<p><b>Прибыль за 12 мес.</b> — не календарный год, а последние 12 месяцев по сегодняшний день: выручка минус себестоимость, минус откат снабженцу, минус ${S.rate}% годовых на средний долг клиента.</p>` : `<p><b>Покупки за 3 мес.</b> — сколько клиент купил за последние 3 месяца в процентах от тех же месяцев год назад (тонны; у кого тонн нет — выручка); под числом — сумма покупок за 3 месяца. Меньше ${S.sVol}% — красное.</p>`}
     <p><b>Долг сегодня</b> — сколько клиент должен нам сегодня по 1С (счёт 4000), вся сумма, вместе с тарой. «Предоплата» — клиент заплатил вперёд.</p></div>
   <div class="box"><h3>Балл от 0 до 100 — это сумма пяти частей</h3>
     <p>Платит быстро — до ${inp('wP')} баллов, приносит прибыль — до ${inp('wE')}, растёт — до ${inp('wG')}, покупает регулярно — до ${inp('wR')}, возвращает тару — до ${inp('wT')}.
@@ -734,8 +750,9 @@ function rulesView() {
   <div class="box"><h3>Сигнал «пошёл не туда» — проверяется каждый день</h3>
     <p>• <b>Платит медленнее обычного:</b> самая старая неоплаченная отгрузка ждёт ${inp('sAge')}+ дней и на ${inp('sPlus')}+ дней дольше, чем обычно у этого клиента
     (обычно = середина за последние 12 месяцев), и такого долга больше $${S.minUsd}.</p>
-    <p>• <b>Покупает намного меньше:</b> за 3 месяца меньше ${inp('sVol')}% от тех же месяцев год назад (клиенты от $1 000 в месяц).</p>
-    <p>• <b>Балл быстро падает:</b> на ${inp('sDrop')}+ баллов за 3 месяца.</p></div>
+    <p>• <b>Покупает намного меньше:</b> за 3 месяца меньше ${inp('sVol')}% от тех же месяцев год назад и за 6 месяцев тоже меньше, чем год назад (клиенты от $1 000 в месяц). Кто закупился вперёд — за полгода купил больше прошлого года — сигнала не получает.</p>
+    <p>• <b>Балл быстро падает:</b> на ${inp('sDrop')}+ баллов за 3 месяца и сегодня не выше, чем месяц назад. Начал расти — сигнал снимается.</p>
+    <p>На вкладке «Сегодня» зелёные разложены так: стали платить хуже (сигналы о деньгах) · покупают меньше · растут (год назад за те же 6 мес. было от ${inp('growT')} т или $${inp('growUsd')}) · ровные (покупали за 3 месяца) · затихли (долга нет, но 3 месяца не покупали).</p></div>
   <div class="box"><h3>Срок оплаты и лимит долга — предложение (Excel «⬇ Скачать Excel», письмо менеджеру; на балл не влияет)</h3>
     <p>Предложение считается <b>раз в неделю</b> — в понедельник утром, от того, что тогда стоит в 1С, — и держится всю неделю. Что за неделю уже внесли в 1С, помечено «✓ внесено» и второй раз не урезается. Если клиент после понедельника опоздал или превысил лимит, повышение снимается. Excel («⬇ Скачать Excel»), письма и Telegram всегда считаются по стандартным числам; изменения здесь видны только на этой странице, в этом браузере.</p>
     <p><b>Срок</b> — опаздывает: минус ${inp('cut')}% лишних дней. Срок 30 дн., отгрузка ждёт 40 дн. → новый срок 28 дн. Дни округляем вниз: даже 1 день просрочки урезает срок на день. Новый срок 0 — только предоплата (лимит 1).</p>
@@ -834,7 +851,7 @@ function letter(k) {
   ${l ? row('Срок оплаты в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.pre ? 'предоплата' : `${l.T || 'не задан'} → ${l.nT} дн.`) : ''}
   ${l ? row('Лимит долга в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.pre ? 'предоплата' : `${l.cur ? usd(l.cur) : 'не задан'} → ${l.nL === null ? 'не считаем' : usd(l.nL)}`) : ''}
   ${l && l.P !== null && l.P !== undefined ? row('Баллы поведения (0–20)', `${l.P}` + (l.can ? ` · ${esc(l.can.t)}` : '')) : ''}
-  ${row('Прибыль за последние 12 мес.', usd(r.ep[i]) + (v.ok ? ` (после отката ${usd(v.ok)})` : ''))}
+  ${WE() ? row('Прибыль за последние 12 мес.', usd(r.ep[i]) + (v.ok ? ` (после отката ${usd(v.ok)})` : '')) : ''}
   ${row('Покупки за 3 мес. к тем же месяцам год назад', g3 === null ? 'год назад не покупал' : Math.round(g3) + '%')}
   ${w ? row(`Прогноз на ${S.H} мес.`, fsay(r.col[i], w) + `, уверенность ${pc(w.p)}`) : ''}
   </table>
@@ -890,13 +907,16 @@ function xlsxBlob(head, rows, widths) {
   return new Blob([...parts, ...cd, end], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 function csv() {
-  const head = ['Клиент', 'Менеджер', 'Цвет', 'Балл', ...PARTS, 'Ждёт оплаты, дн.', 'Срок в 1С, дн.', 'Долг сегодня $ (минус — предоплата)', 'Из него за тару $', 'Откат за 12 мес. $', 'Прибыль за последние 12 мес. $', 'Место по прибыли', 'Сигнал', 'Прогноз на ' + S.H + ' мес. (цвет, насколько уверены)', 'Что делать'];
+  const P_ = WE(), pi = PARTS.map((p, j) => j).filter(j => j !== 1 || P_);   // прибыль выключена — её столбцов в файле нет
+  const head = ['Клиент', 'Менеджер', 'Цвет', 'Балл', ...pi.map(j => PARTS[j]), 'Ждёт оплаты, дн.', 'Срок, дн.', 'Долг сегодня $ (минус — предоплата)', 'Из него за тару $',
+    ...(P_ ? ['Откат за 12 мес. $', 'Прибыль за последние 12 мес. $', 'Место по прибыли'] : ['Выручка за последние 12 мес. $']), 'Сигнал', 'Прогноз на ' + S.H + ' мес. (цвет, насколько уверены)', 'Что делать'];
   const rows = [];
   CL.forEach((c, k) => { const r = RES[k]; if (r.col[NOW] === null) return;
-    rows.push([c.n, c.m || '', COLW[r.col[NOW]], bal(r.sc[NOW]), ...r.pt[NOW].map((x, j) => x === null ? (j === 4 ? 'нет тары' : 'не учитываем') : Math.round(x)), c.a[NOW], c.nt ? 'не проверяем' : c.tm || 'не задан', Math.round(c.d[NOW]), Math.round(c.tr[NOW] || 0), Math.round(c.ok[NOW] || 0), Math.round(r.ep[NOW]), Math.round(r.pos[NOW]),
-      r.sig[NOW].join('; '), fcText(k), ADV[k].t]); });
-  rows.sort((a, b) => b[4 + PARTS.length + 5] - a[4 + PARTS.length + 5]);   // сначала самые выгодные
-  const widths = [40, 22, 11, 8, ...PARTS.map(() => 11), 11, 11, 14, 12, 12, 15, 10, 30, 26, 60];
+    rows.push([c.n, c.m || '', COLW[r.col[NOW]], bal(r.sc[NOW]), ...pi.map(j => r.pt[NOW][j] === null ? 'нет тары' : Math.round(r.pt[NOW][j])), c.a[NOW], c.nt ? 'не проверяем' : c.tm || 'не задан', Math.round(c.d[NOW]), Math.round(c.tr[NOW] || 0),
+      ...(P_ ? [Math.round(c.ok[NOW] || 0), Math.round(r.ep[NOW]), Math.round(r.pos[NOW])] : [Math.round(c.rv[NOW] || 0)]), r.sig[NOW].join('; '), fcText(k), ADV[k].t]); });
+  const si = 4 + pi.length + (P_ ? 5 : 4);
+  rows.sort((a, b) => b[si] - a[si]);   // сначала самые выгодные; без прибыли — самые крупные по выручке
+  const widths = [40, 22, 11, 8, ...pi.map(() => 11), 11, 11, 14, 12, ...(P_ ? [12, 15, 10] : [15]), 30, 26, 60];
   const a = document.createElement('a'); a.href = URL.createObjectURL(xlsxBlob(head, rows, widths));
   a.download = 'Профиль клиентов — все клиенты ' + DATA.asof.slice(0, 10) + '.xlsx'; a.click();
 }
