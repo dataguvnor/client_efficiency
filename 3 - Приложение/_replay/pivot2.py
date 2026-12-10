@@ -21,7 +21,10 @@ try:
         pt.AddDataField(pt.PivotFields(f), cap, -4157).NumberFormat = fmt
     pt.DataPivotField.Orientation = 2; pt.DataPivotField.Position = 2      # под каждой неделей: баллы, срок, лимит, покупки
     pt.ColumnGrand = False; pt.RowGrand = False; pt.RowAxisLayout(1)
-    ws.Range('A1').Value = 'Прогон с 31 августа по 6 декабря 2026, по неделям (с понедельника). Старт — срок и лимит в 1С на 31 августа. Фильтр «Правила»: «сейчас» — балл без прибыли, лимит раз в месяц = средний долг 2025 г. × (1 + рост ÷ 2); «вариант Б» — диапазоны балла задают срок и лимит (лист «Сравнение»)'
+    rules = pt.PivotFields('Правила')
+    if rules.PivotItems().Count != 4:
+        raise ValueError('Фильтр «Правила» должен содержать четыре варианта')
+    ws.Range('A1').Value = 'Прогон с 31 августа по 6 декабря 2026. Срок и лимит на старте — из 1С. Все четыре правила — в фильтре; описание — на листе «Сравнение».'
     ws.Range('A2').Value = 'Пов. — баллы поведения 0–20 · Балл — 0–100 · Срок — дней · Лимит — $ (1 = только предоплата, 0 = не задан) · Покупки — $ за неделю'
     ws.Range('A1').Font.Bold = True
     pt.TableRange1.Font.Size = 9

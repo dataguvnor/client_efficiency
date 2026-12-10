@@ -7,9 +7,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 R = pickle.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sim.pkl'), 'rb'))
 OUT = os.environ.get('OUTX') or os.path.join(sim.SC, 'Баллы поведения — прогон с 1 сентября 2026.xlsx')
-if os.path.exists(OUT): os.remove(OUT)
 wb = Workbook(); cmp_ws = wb.active; cmp_ws.title = 'Сравнение'; ws = wb.create_sheet('Данные')
-POLN = {'A': 'сейчас (лимит от долга 2025)', 'B': 'вариант Б (диапазоны балла)'}
+POLN = {'A': 'сейчас (лимит от долга 2025)', 'B': 'вариант Б (диапазоны балла)',
+        'C': 'вариант В (место для заказа)', 'D': 'вариант Г (коридор 15%)'}
 COLS = [  # (заголовок, ширина, формат)
  ('Правила', 16, None), ('Блокировка 1С с 31 авг.', 10, None), ('Баллы поведения', 10, None),
  ('Клиент', 30, None), ('Менеджер', 18, None), ('Неделя', 7, None),
@@ -25,8 +25,8 @@ COLS = [  # (заголовок, ширина, формат)
  ('Баллы получены', 7, '0'), ('Баллы потрачены — на что', 40, None),
  ('Срок в 1С на 31 авг., дн.', 7, '0'), ('Лимит в 1С на 31 авг., $', 9, '#,##0'), ('Срок в 1С сейчас, дн.', 7, '0'), ('Лимит в 1С сейчас, $', 9, '#,##0'),
  ('Откуда срок и лимит на 31 авг.', 36, None),
- ('Б: диапазон балла', 8, None), ('Б: оплачено к договорной дате (90…7 дн.), %', 9, '0%'), ('Б: оплата', 6, '0.0'), ('Б: рост', 6, '0.0'), ('Б: регулярность', 6, '0.0'), ('Б: тара', 6, '0.0'),
- ('Б: расчётный лимит R, $', 10, '#,##0'), ('Б: база — средний долг год назад, $', 10, '#,##0'), ('Б: средний долг 6 мес., $', 10, '#,##0'), ('Б: продажи 12 мес. к прошлым 12, %', 9, '0%'),
+ ('Диапазон балла', 8, None), ('Б: оплачено к договорной дате (90…7 дн.), %', 9, '0%'), ('Б: оплата', 6, '0.0'), ('Б: рост', 6, '0.0'), ('Б: регулярность', 6, '0.0'), ('Б: тара', 6, '0.0'),
+ ('Расчётный лимит, $', 10, '#,##0'), ('Б: база — средний долг год назад, $', 10, '#,##0'), ('Б/В/Г: недавняя база долга, $', 10, '#,##0'), ('Б/В/Г: рост продаж после ограничения, %', 9, '0%'),
  ('Б: просрочка 30+ / долг 180+ (как красный)', 9, None), ('Плательщик в срок в жизни (все понедельники в сроке 1С)', 10, None),
 ]
 ws.append([c[0] for c in COLS])
@@ -36,7 +36,7 @@ for j, (h, w, f) in enumerate(COLS, 1):
 ws.row_dimensions[1].height = 60
 SIG = {'pay': 'платит дольше', 'buy': 'покупает меньше', 'fall': 'балл упал'}
 n = 0
-for (pol, blk, pts_on) in [(p_, b_, q_) for p_ in ('B', 'A') for b_ in (True, False) for q_ in (True, False)]:
+for (pol, blk, pts_on) in [(p_, b_, q_) for p_ in sim.POLICIES for b_ in (True, False) for q_ in (True, False)]:
   for k, sc in sorted(R.items(), key=lambda kv: sim.CL[kv[0]]['n']):
     a = sc[(blk, pts_on, pol)]; c = sim.CL[k]
     if a is None: continue
@@ -50,11 +50,12 @@ for (pol, blk, pts_on) in [(p_, b_, q_) for p_ in ('B', 'A') for b_ in (True, Fa
                    w['T_was'], w['tw'], w['L_was'], w['lw'],
                    round(w['real']), round(w['ass']), round(w['blk_real']), round(w['blk_sum']), ', '.join(sorted(w['why'])),
                    w['earned'], '; '.join(w['spent']), a.get('T31'), a.get('L31'), c['tm'], c['lm'], a.get('src'),
-                   (sim.BAND_NAME[w['band']] if w.get('band') is not None else None), w.get('q'), *[None if x is None else round(x, 1) for x in pr],
+                   (sim.BAND_NAME[bi['band']] if bi.get('band') is not None else None), w.get('q'), *[None if x is None else round(x, 1) for x in pr],
                    bi.get('R'), bi.get('Bp'), bi.get('B6'), bi.get('g'), ('да' if w.get('severe') else ('нет' if pol == 'B' else None)), 'да' if a.get('ontime') else 'нет']); n += 1
 for j, (h, w, f) in enumerate(COLS, 1):
     if f:
         for (x,) in ws.iter_rows(min_row=2, min_col=j, max_col=j): x.number_format = f
 ws.auto_filter.ref = ws.dimensions; ws.freeze_panes = 'G2'
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'compare.py'), encoding='utf-8').read())
-wb.save(OUT); print('rows', n)
+tmp = os.path.splitext(OUT)[0] + '.tmp.xlsx'
+wb.save(tmp); os.replace(tmp, OUT); print('rows', n)

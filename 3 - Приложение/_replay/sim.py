@@ -23,7 +23,8 @@ lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 r100 = lambda x: round(x / 1000) * 1000 if x >= 10000 else round(x / 100) * 100
 up100 = lambda x: math.ceil(x / 1000) * 1000 if x >= 10000 else math.ceil(x / 100) * 100
 iAug = M.index('2026-08'); iSep = iAug + 1
-START, TODAY = dt.date(2026, 8, 31), dt.date(2026, 12, 9)
+START, TODAY = dt.date(2026, 8, 31), dt.date(2026, 12, 6)
+POLICIES = ('A', 'B', 'C', 'D')
 MEND = {dt.date(2026, 9, 30): iAug + 1, dt.date(2026, 10, 31): iAug + 2, dt.date(2026, 11, 30): iAug + 3}
 
 # ---------- фактические баллы по месяцам (как check_page.py) ----------
@@ -155,8 +156,49 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None):
     return nT, nL, tw, lw
 
 _RT = json.load(open(os.path.join(HERE, 'real_term.json'), encoding='utf-8')) if os.path.exists(os.path.join(HERE, 'real_term.json')) else {}
+
+
+def recent_policy(pol, monthly, st, T, current, nT, nL, tw, lw,
+                  one, monthly_sales, buys30, recent_debt, sales12, prior12):
+    """C/D: срок от балла, лимит от недавнего долга и половины роста продаж."""
+    if not monthly and current > 1:
+        return nT, nL, tw, lw, {}
+    band = band_of(st.get('credit_score', st['s']))
+    min_band = 2 if pol == 'C' else 3
+    eligible = (band >= min_band and st['a'] <= T and not st['sig'] and buys30 > 50
+                and st['o180'] < S['minUsd'])
+    growth = clip((sales12 - prior12) / max(prior12, 3 * one, 1), -0.50, 1.00) if prior12 > 0 else 0
+    base = recent_debt if recent_debt > 0 else monthly_sales * T / 30
+    target = base * (1 + growth / 2)
+    if pol == 'D' and not eligible:
+        return nT, nL, tw, lw, {}
+    target = max(100, one, r100(target))
+    cap = 0.25 if pol == 'C' else 0.15
+    ceiling = math.floor(current * (1 + cap))
+    if current > 1:
+        target = clip(target, math.ceil(current * (1 - cap)), ceiling)
+        if not eligible:
+            target = min(current, target)
+    debt = max(st['D'], 0)
+    if eligible:
+        # C гарантирует место для обычного заказа. D сохраняет строгий потолок.
+        floor = up100(debt + one)
+        target = max(target, min(floor, ceiling) if pol == 'D' and current > 1 else floor)
+    elif current > 1:
+        target = max(target, min(current, up100(debt)))
+    if monthly and st['a'] <= T:
+        step = (3 if band == 2 else 7) if eligible else 0
+        term = min(max(T, S['maxTerm']), T + min(step, T - st['a']))
+        nT = min(nT, term) if pol == 'D' else term
+        tw = f'Диапазон {BAND_NAME[band]}: срок {T} → {nT} дн.'
+    if buys30 > 50 or current > 1:
+        nL = target
+        lw = f'База недавнего долга {base:,.0f} USD; половина роста {growth / 2:+.0%}; лимит {target:,.0f} USD'
+    return nT, nL, tw, lw, dict(R=target, B6=round(base), g=growth, band=band)
+
+
 def run(k, use_points, block=True, pol='A'):   # block=False — 1С не блокирует: все настоящие заказы проходят, предполагаемых нет
-    c = CL[k]; u = c['n']; nt = c['nt']; pa = use_points and pol == 'A'   # в варианте Б баллы не снимают блокировку и не поднимают срок/лимит
+    c = CL[k]; u = c['n']; nt = c['nt']; pa = use_points and pol != 'B'   # в Б баллы не снимают блокировку и не поднимают срок/лимит
     base_deb = list(DEBU.get(u, []))                       # все дебеты (для FIFO), фактические
     pre_sep = [(d, v) for d, v in base_deb if d < dt.date(2026, 9, 1)]
     sale = SALE.get(u, {}); net = NET.get(u, {})
@@ -166,6 +208,12 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     for d in DAYS:
         if d > START: x += net.get(d, 0.0)
         real_D[d] = x
+    if pol == 'D':
+        x = D0
+        for offset in range(1, 92):
+            prev = START - dt.timedelta(offset)
+            x -= net.get(prev + dt.timedelta(1), 0.0)
+            real_D[prev] = x
     # когда в жизни оплачена отгрузка дня d (FIFO): первый день t, когда долг не больше дебетов после d
     cdeb = {}; acc = 0.0; dd_ = collections.defaultdict(float)
     for d, v in base_deb:
@@ -201,6 +249,14 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
         a_r = aging(real_deb_all, m - dt.timedelta(1), real_D.get(m - dt.timedelta(1), D0))[0]
         blocked_real_week[m] = (not nt) and a_r > realT(m - dt.timedelta(1)) and sum(sale.get(d, 0) for d in wk) <= 0
         if not nt and a_r > realT(m - dt.timedelta(1)): ontime_real = False
+    late_checks = []
+    if pol == 'D' and not nt:
+        start_check = START - dt.timedelta(7 * 12)
+        for delta in range(0, (TODAY - start_check).days, 7):
+            check = start_check + dt.timedelta(delta - 1)
+            age = aging(real_deb_all, check, real_D[check])[0]
+            if age > realT(check):
+                late_checks.append(check)
     # состояние прогона
     T, cur, src = _ST[str(k)] if str(k) in _ST else (c['tm'], c['lm'], 'как сейчас')
     T = int(T)
@@ -249,7 +305,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     def debits_upto(): return sorted(pre_sep + list(deb_sim.items()))
     def sales_window(end, days):                         # продажи прогона за days дней по end
         a0 = end - dt.timedelta(days)
-        s = sum(v for d, v in base_deb if a0 < d < dt.date(2026, 9, 1))
+        s = sum(v for d, v in base_deb if a0 < d <= end and d < dt.date(2026, 9, 1))
         s += sum(v for d, v in simsale.items() if a0 < d <= end)
         return s
     def growth(end):                                     # (рост продаж 12 мес. к 12 мес. годом раньше, средний долг тех ранних 12 мес.); новый клиент — None
@@ -385,13 +441,15 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             r = score(k, i_parts, a, o180, T, cur, Dd, x6=x6s, ac=acs)
             if r is None: return None
             s, st, late, over = r; col = colour(s, st, prev_col); extra = {}
+            if pol in ('C', 'D') and over and not late:
+                extra['credit_score'] = score(k, i_parts, a, o180, T, 0, Dd, x6=x6s, ac=acs)[0]
         hist = [me_a[j] for j in range(max(0, i_parts - 11), i_parts + 1) if me_a.get(j) is not None]
         usual = statistics.median(hist) if hist else None
         sig = []
         if usual is not None and a >= S['sAge'] and a >= usual + S['sPlus'] and o30 >= S['minUsd']: sig.append('платит медленнее')
         if y3 > 0 and 100 * x3s / y3 < S['sVol'] and rvs >= 12000: sig.append('покупает меньше')
-        if sc3 is not None and s - sc3 <= -S['sDrop']: sig.append('балл упал')
-        return dict(D=Dd, a=a, s=s, col=col, sig=sig, late=late, over=over, **extra)
+        if sc3 is not None and extra.get('credit_score', s) - sc3 <= -S['sDrop']: sig.append('балл упал')
+        return dict(D=Dd, a=a, o180=o180, s=s, col=col, sig=sig, late=late, over=over, **extra)
     def prev_me(d):                                        # последний конец месяца до дня d
         return max((j for j in me_sc if me_sc.get(j) is not None and M[j] <= f'{(d.replace(day=1) - dt.timedelta(1)):%Y-%m}'), default=iAug)
     wk = None
@@ -417,7 +475,24 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             gw = growth(d - dt.timedelta(1))
             s3w = sales_window(d - dt.timedelta(1), 30)   # покупки за 30 дн. (правило страницы: за 30 дн. ничего не купил — не повышаем)
             if pol == 'B': tw, lw, binfo = limits_b(d, st, one, s3w, use_points, U); gw = None
-            else: T, cur, tw, lw = limits(c, T, cur, st['a'], st['D'], U, one, st['col'], st['sig'], d, s3w, gw); binfo = {}
+            else:
+                T, cur, tw, lw = limits(c, T, cur, st['a'], st['D'], U, one, st['col'], st['sig'], d, s3w, gw)
+                binfo = {}
+                end = d - dt.timedelta(1)
+                recent_late = pol == 'D' and any(end - dt.timedelta(90) <= check <= end for check in late_checks)
+                if recent_late and not nt and cur > 1 and first_mon(d):
+                    cap = max(one, up100(st['D']) if st['D'] > 100 else 100)
+                    cur = min(cur, cap)
+                    lw = f'Просрочка за 90 дней: лимит до текущего долга или обычного заказа ({cap:,.0f} USD)'
+                if pol in ('C', 'D') and not recent_late and not nt and cur != 1 and (first_mon(d) or cur_old == 0):
+                    closed = [j for j in me_D if M[j] < f'{d:%Y-%m}' or end in MEND and j == MEND[end]]
+                    recent = [me_D[j] for j in sorted(closed)[-3:]]
+                    sales12 = sales_window(end, 365)
+                    prior12 = sales_between(end - dt.timedelta(730), end - dt.timedelta(365))
+                    T, cur, tw, lw, binfo = recent_policy(
+                        pol, first_mon(d), st, T0m, cur_old, T, cur, tw, lw, one, U, s3w,
+                        statistics.mean(recent) if recent else 0, sales12, prior12,
+                    )
             if binfo.get('spent'): spent_mon.append(binfo['spent'])
             if T != T_old: Thist.append((d, T))
             wk = dict(binfo=binfo, q=st.get('q'), band=st.get('band'), severe=st.get('severe'), parts=st.get('parts'), g=gw[0] if gw else None, gD=round(gw[1]) if gw else None, tw=tw, lw=lw, s3=round(s3w), U=round(U), one=one, T0w=T_old or S['baseDays'], mon=d, T=T, L=cur, T_was=T_old, L_was=cur_old, pts_start=pts, a=st['a'], D=round(st['D']), col=st['col'], s=st['s'], sig=st['sig'],
@@ -499,6 +574,6 @@ if __name__ == '__main__':
     for k, c in enumerate(CL):
         if c['a'][iAug] is None: continue   # оценивался на 31 августа
         if only and not re.search(only, c['n'], re.I): continue
-        res[k] = {(b, p, pol): run(k, p, b, pol) for pol in ('A', 'B') for b in (True, False) for p in (True, False)}   # (блокировка, баллы, правила)
+        res[k] = {(b, p, pol): run(k, p, b, pol) for pol in POLICIES for b in (True, False) for p in (True, False)}
     pickle.dump(res, open(os.path.join(HERE, 'sim.pkl'), 'wb'))
     print('clients', len(res))
