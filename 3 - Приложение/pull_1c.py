@@ -154,7 +154,7 @@ def main():
                           ГрКод=g['Code'] if g else None, Группа=g['Description'] if g else None,
                           ГрДней=num(g.get('ДолгДней')) if g else None, ГрЛимит=num(g.get('ЛимитДолга')) if g else None,
                           Дней=num(k.get('ДолгДней')), Лимит=num(k.get('ЛимитДолга')), НеПров=bool(k.get('НеПроверятьЛимит')),
-                          Менеджер=people.get(k.get('Менеджер_Key'), '') or fz.get('Менеджер') or '', ЭтоГр=bool(k.get('IsFolder')),
+                          Менеджер=people.get(k.get('Менеджер_Key'), '') or name(K, k.get('Менеджер_Key')) or fz.get('Менеджер') or '',   # менеджер в 1С — тоже карточка «Контрагенты» ЭтоГр=bool(k.get('IsFolder')),
                           Ост2024=fz.get('Ост2024', 0), Ост2026=fz.get('Ост2026', 0), ОстСейчас=R(bal.get(ref, 0))))
     json.dump(rows(cards), open(os.path.join(LIVE, 'cards.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     meta = dict(asof=now.strftime('%Y-%m-%dT%H:%M:%S'), live_from=str(LIVE_FROM), records=sum(w['n'] for w in W), cards=len(cards),

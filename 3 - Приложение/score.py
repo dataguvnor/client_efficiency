@@ -152,22 +152,25 @@ BASE_T = json.load(open(_bt, encoding='utf-8')) if os.path.exists(_bt) else None
 # по сроку, действовавшему в день отгрузки. Срок, который программа сама предложила как наказание за опоздание (он стоит в предложении
 # недели и ниже срока-базы), новым условием не считаем: pen — «в 1С сейчас стоит наше урезание» (оплатил — предлагаем вернуть базу).
 _thf = os.path.join(LIVE, 'term_hist.json')
-TH = json.load(open(_thf, encoding='utf-8')) if os.path.exists(_thf) else dict(start=str(ASOF.date()), last={}, th={}, pen={})
+TH = json.load(open(_thf, encoding='utf-8')) if os.path.exists(_thf) else {}
+if TH.get('v') != 2: TH = dict(v=2, start=str(ASOF.date()), last={}, th={}, pen={}, g0={})   # v2: ключ — клиент (группа карточек), а не главная карточка
 _wkd = os.path.join(LIVE, 'weeks'); WKN = collections.defaultdict(set)
 for _f in sorted(x for x in (os.listdir(_wkd) if os.path.isdir(_wkd) else []) if x.endswith('.json') and len(x) == 15)[-2:]:   # предложения этой и прошлой недели
     for _mc, _w in json.load(open(os.path.join(_wkd, _f), encoding='utf-8')).items():
         if _w.get('nT') is not None and _w['nT'] < (_w.get('T') or 30): WKN[_mc].add(int(_w['nT']))   # только урезания: новый срок ниже того, что стоял в 1С
-def term_journal(mc, base, now1):
-    """base — срок на июнь 2026 (или срок группы), now1 — срок в 1С сегодня. Возвращает (изменения отдела продаж, наше урезание в 1С или None)."""
-    cur = TH['th'][mc][-1][1] if TH['th'].get(mc) else base
-    prev = TH['last'].get(mc)
-    if prev is None: TH['last'][mc] = now1                     # первый раз видим карточку: что стоит в 1С — точка отсчёта, не решение
-    elif now1 != prev:
-        TH['last'][mc] = now1
-        if now1 == cur: TH['pen'].pop(mc, None)                # вернули срок-базу
-        elif now1 in WKN.get(mc, ()) and now1 < (cur or 30): TH['pen'][mc] = now1   # внесли урезание из нашего Excel
-        else: TH['th'].setdefault(mc, []).append([str(ASOF.date()), now1]); TH['pen'].pop(mc, None)   # решение отдела продаж
-    return TH['th'].get(mc, []), TH['pen'].get(mc)
+def term_journal(u, mc, base, now1):
+    """u — клиент, mc — его главная карточка, base — срок на июнь 2026 (для срока группы — срок на день, когда клиента увидели впервые),
+    now1 — срок в 1С сегодня. Возвращает (изменения отдела продаж [дата, срок], наше урезание в 1С или None).
+    Дата изменения — день, когда программа его увидела (обновление раз в день), а не минута правки в 1С."""
+    cur = TH['th'][u][-1][1] if TH['th'].get(u) else base
+    prev = TH['last'].get(u)
+    if prev is None or prev[0] != mc: TH['last'][u] = [mc, now1]   # первый раз видим клиента или сменилась главная карточка: точка отсчёта, не решение
+    elif now1 != prev[1]:
+        TH['last'][u] = [mc, now1]
+        if now1 == cur: TH['pen'].pop(u, None)                 # вернули срок-базу
+        elif now1 in WKN.get(mc, ()) and now1 < (cur or 30): TH['pen'][u] = now1   # внесли урезание из нашего Excel
+        else: TH['th'].setdefault(u, []).append([str(ASOF.date()), now1]); TH['pen'].pop(u, None)   # решение отдела продаж
+    return TH['th'].get(u, []), TH['pen'].get(u)
 clients, quiet = [], []
 for u in sorted(set(um.index.get_level_values(0))):
     g = um.loc[u].reindex(MONTHS).fillna(0)
@@ -183,7 +186,8 @@ for u in sorted(set(um.index.get_level_values(0))):
     if BASE_T and mc and not grp and mc in BASE_T['terms'] and BASE_T['terms'][mc]['t'] is not None: tm = int(BASE_T['terms'][mc]['t'])
     c = dict(n=u, m=manager(u), t=int(tonnes), tm=tm, tm1=tm1, lm=lm, ht=int(any(x in TARA for x in unit_cards[u])), mc=mc or '', mcn=(cards[mc]['Имя'].strip() if mc else ''), grp=grp, nt=int(any(x in NO_TERM for x in unit_cards[u])), **{f: [] for f in FIELDS})
     if mc and not c['nt']:
-        _th, _pn = term_journal(mc, tm, tm1)
+        if grp: c['tm'] = tm = int(TH['g0'].setdefault(u, tm))   # срок на группе 1С: истории версий нет — база = срок группы на день, когда клиента увидели впервые
+        _th, _pn = term_journal(u, mc, tm, tm1)
         if _th: c['th'] = _th
         if _pn is not None: c['pn'] = _pn
     for i in range(EV, L + 1):

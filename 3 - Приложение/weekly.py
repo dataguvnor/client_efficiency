@@ -83,7 +83,7 @@ def late_days(x):
     """Дней опоздания против срока, от которого считает страница (июнь 2026; не задан — 30). Предоплата и «не проверяем» — 0."""
     l = x['lim']
     if not l or l['nt'] or l['pre']: return 0
-    return max(0, x['a'] - l['T0'])
+    return l['late'] if 'late' in l else max(0, x['a'] - l['T0'])   # как на странице: срок на день отгрузки, запас дней
 def pts_settle(pl, rows):
     """1 балл = 1 день на оплату без наказания: каждый день опоздания списывает 1 балл, пока баллы есть. Возвращает, скольким списали.
     pl['gr'] — сколько баллов уже ушло на текущее опоздание (защита = gr + остаток); pl['out'] — месяцы, когда защита кончилась."""
@@ -146,7 +146,7 @@ def term_new(l): return 'не проверяем' if l['nt'] else 'предоп�
 def cut(x):
     l = x['lim']
     if l['pre'] or l['nt']: return False
-    return l['nT'] < l.get('T10', l['T0']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] < l['cur']) or (l['cur'] == 0 and l['nL'] is not None and l['D'] > l['nL'] and x['a'] > l['T0'])
+    return (l['nT'] < l['T'] if l['T'] else l['nT'] == 0) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] < l['cur']) or (l['cur'] == 0 and l['nL'] is not None and l['D'] > l['nL'] and x['a'] > l['T0'])
 def raised(x):
     l = x['lim']
     return l.get('back') or (l['T'] and l['nT'] > l['T']) or (l['cur'] > 1 and l['nL'] is not None and l['nL'] > l['cur'])

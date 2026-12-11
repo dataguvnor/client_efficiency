@@ -49,12 +49,12 @@ if all(os.path.exists(p) for p in need):
 else:
     z = args[args.index('--data') + 1] if '--data' in args else None
     z = z or next(iter(glob.glob(os.path.join(ROOT, '*данные для сервера*.zip'))), None)
-    if not z or not os.path.exists(z):
-        stop(f'нет данных истории. Положите архив «{ZIPNAME}» в корень репозитория '
-             f'(или укажите: python setup.py --data ПУТЬ) — его даёт владелец проекта, в git его нет.')
-    zipfile.ZipFile(z).extractall(ROOT)
-    if not all(os.path.exists(p) for p in need): stop(f'в архиве {z} нет data/ или limit_check/')
-    print('OK  распаковано из', os.path.basename(z))
+    if z and os.path.exists(z):
+        zipfile.ZipFile(z).extractall(ROOT)
+        if not all(os.path.exists(p) for p in need): stop(f'в архиве {z} нет data/ или limit_check/')
+        print('OK  распаковано из', os.path.basename(z))
+    else:
+        print('Истории нет и архива нет — соберём её из 1С после проверки логина (шаг 4б, около получаса).')
 
 step('4. Логин 1С')
 PTR = os.path.join(APP, '_1c_env_path.txt')
@@ -69,6 +69,15 @@ if not ok:
          'или ONEC_BASE_URL / ONEC_USERNAME / ONEC_PASSWORD. Иначе скопируйте «3 - Приложение/_1c_secret.env.example» в «3 - Приложение/_1c_secret.env», '
          'впишите USERNAME и PASSWORD (пользователь 1С с доступом к OData на чтение) и запустите снова.')
 print('OK  логин найден (содержимое не показываем)')
+
+if not all(os.path.exists(p) for p in need):
+    step('4б. История до ноября 2026 из 1С (около получаса; повторный запуск продолжает с места остановки)')
+    code, out = run([PY, 'pull_history.py'], timeout=3 * 3600)
+    print(out[-800:])
+    if code or not all(os.path.exists(p) for p in need):
+        stop('история из 1С не собралась — см. сообщение выше. Запустите python setup.py ещё раз: прочитанное сохранено. '
+             f'Запасной путь — архив «{ZIPNAME}» от владельца проекта: python setup.py --data ПУТЬ')
+    print('OK  история собрана из 1С')
 
 step('5. Выгрузка из 1С и сборка страницы (около минуты)')
 code, out = run([PY, 'refresh.py', '--nosend'], timeout=900)   # установка в понедельник не должна слать отчёт в Telegram
