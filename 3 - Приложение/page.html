@@ -177,8 +177,11 @@ function lateInfo(c, v, i) {
   const X = Math.max(0, L - G);
   return { L, G, ok: X === 0, X, st: Math.ceil(X / S.cutStep) };
 }
-// Долг (без тары) больше лимита из карточки 1С. Лимит 0 в 1С — не задан, правило не действует; 1 — только предоплата (долг больше $100 — уже сверх)
-const over = (c, v) => !!+S.limRed && !c.nt && (c.lm > 1 ? v.d - v.tr > c.lm : c.lm === 1 && v.d - v.tr > 100);
+// Долг (тара в него не входит) больше лимита из карточки 1С. Лимит 0 в 1С — не задан, правило не действует; 1 — только предоплата (долг больше $100 — уже сверх)
+const over = (c, v) => !!+S.limRed && !c.nt && (c.lm > 1 ? v.d > c.lm : c.lm === 1 && v.d > 100);
+// Тара (решение 11.12.2026): считаем в штуках (ящики), не в деньгах. v.tr — сколько ящиков не возвращено; в долг v.d тара не входит.
+// Один ящик не считаем (раньше не считали долг за тару до $100 — это тоже один ящик).
+const TMIN = 1, yash = n => `${nf(n)} ${n % 10 === 1 && n % 100 !== 11 ? 'ящик' : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? 'ящика' : 'ящиков'}`;
 
 // Пять частей балла. place = место по прибыли среди всех клиентов: 1 — первый, 0 — последний.
 // ht — у клиента есть тара (карточка «Тара» в 1С). Нет тары — части «тара» нет, её баллы идут к оплате (35 + 5 = 40).
@@ -189,7 +192,7 @@ function points(v, place, ht) {
   const g = pctOf(v.x6, v.y6);
   const grow = g !== null ? WG() * lin(g, S.gZero, S.gFull) : WG() * (v.x6 > 0 ? 0.75 : 0.5);   // год назад не покупал: новый клиент 3/4
   const reg = WR() * Math.min(1, v.ac / v.sp);
-  const tara = ht ? WT() * (v.tr > 100 ? 1 - lin(v.ta, S.taraFull, S.taraZero) : 1) : null;   // всю тару вернул — все баллы
+  const tara = ht ? WT() * (v.tr > TMIN ? 1 - lin(v.ta, S.taraFull, S.taraZero) : 1) : null;   // всю тару вернул — все баллы
   return [pay * k, prof === null ? null : prof * k, grow * k, reg * k, ht ? tara * k : null];
 }
 // Цвет. Чтобы не мигал: в цвет хуже текущего клиент уходит, только когда балл ниже черты на «запас»; в цвет лучше — когда выше на «запас».
@@ -306,7 +309,7 @@ const cutWhy = (li, st) => (li.G ? `Баллы поведения дали ${li.
 function limits(k, i = NOW) {
   const c = CL[k], r = RES[k], v = V(c, i);
   if (r.col[i] === null) return null;
-  const U = (c.s6 || 0) / 6, D0 = Math.max(0, c.d[i] - (v.tr || 0)), D = D0 > 100 ? D0 : 0;   // долг до $100 не считаем
+  const U = (c.s6 || 0) / 6, D0 = Math.max(0, c.d[i]), D = D0 > 100 ? D0 : 0;   // долг до $100 не считаем
   const pre = c.lm === 1, T = Tcur(c), T1 = c.tm1 === undefined ? c.tm : c.tm1, dn = x => `${x} дн.`;   // T — срок-база сегодня; T1 — что стоит в 1С сегодня
   const a = v.a, T0 = T || S.baseDays, Ts = T0of(c, v, i);   // Ts — срок, действовавший в день самой старой неоплаченной отгрузки
   // Баллы поведения: 1 балл = 1 день на оплату просрочки без наказания. Отгрузку баллы НЕ открывают — 1С блокирует заказ, пока есть просрочка.
@@ -425,7 +428,7 @@ function todo(k, i = NOW) {
   if (/покупает меньше/.test(s)) out.push('узнать, почему стал брать меньше (ушёл к другому поставщику? сезон? нет денег?)');
   if (/платит медленнее/.test(s) && !(l.nT < l.T10)) out.push('позвонить и договориться о дате оплаты старой отгрузки');
   if (/балл упал/.test(s) && !out.length) out.push('разобраться, что изменилось за 3 месяца');
-  if (CL[k].tr[i] > 100 && CL[k].ta[i] > S.taraFull) out.push(`вернуть тару (${usd(CL[k].tr[i])}, самая старая ${CL[k].ta[i]} дн.)`);
+  if (CL[k].tr[i] > TMIN && CL[k].ta[i] > S.taraFull) out.push(`вернуть тару (${yash(CL[k].tr[i])}, самая старая ${CL[k].ta[i]} дн.)`);
   return out.length ? out.join('; ') : 'ничего не менять';
 }
 // Самое слабое место (кроме оплаты) — одной фразой
@@ -435,7 +438,7 @@ function weakest(k, i) {
   const g = pctOf(v.x6, v.y6);
   const txt = [, `${r.ep[i] <= 0 ? 'прибыли нет' : 'прибыль мала'}: ${usd(r.ep[i])} за 12 мес., ${Math.round(r.pos[i])}-е место из ${r.n[i]}`,
     g === null ? (v.x6 > 0 ? 'новый клиент: год назад в эти месяцы не покупал' : 'не покупал последние 6 месяцев') : `вернуть объём: за 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад`,
-    `покупать регулярно: ${v.ac} мес. из ${v.sp}`, `вернуть тару: долг за тару ${usd(v.tr)}, самая старая не возвращается ${v.ta} дн.`][lost[1]];
+    `покупать регулярно: ${v.ac} мес. из ${v.sp}`, `вернуть тару: не возвращено ${yash(v.tr)}, самая старая не возвращается ${v.ta} дн.`][lost[1]];
   return { lost: lost[0], share: lost[0] / max[lost[1]], txt };
 }
 // Через сколько дней без оплаты зелёный перестанет быть зелёным: {d — дней, to — 1 жёлтый, 0 красный (вышел за срок)}. Остальные части балла считаем неизменными.
@@ -660,17 +663,17 @@ function cardView(k) {
   const g6 = pctOf(v.x6, v.y6), f = FC[k], w = fpick(r.col[i], f), ad = ADV[k];
   const ago = j => j >= 0 && r.col[j] !== null ? `${badge(r.col[j], r.sc[j])} <span class="muted small">${mlab(j)}</span>` : '<span class="muted">не оценивался</span>';
   const txt = [
-    (v.a ? `Самая старая неоплаченная отгрузка ждёт оплаты <b>${v.a} дн.</b>${r.usual[i] !== null ? ` (обычно у клиента ${Math.round(r.usual[i])} дн.)` : ''}. Долг сегодня ${usd(c.d[i])}${v.tr > 100 ? ` (из него за тару ${usd(v.tr)})` : ''}, без тары старше 30 дней ${usd(c.o[i][0])}. За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`
+    (v.a ? `Самая старая неоплаченная отгрузка ждёт оплаты <b>${v.a} дн.</b>${r.usual[i] !== null ? ` (обычно у клиента ${Math.round(r.usual[i])} дн.)` : ''}. Долг сегодня ${usd(c.d[i])}, старше 30 дней ${usd(c.o[i][0])}. За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`
       : `Неоплаченных отгрузок нет (долг до $100 не считаем). За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`) + ' ' + termTxt(c) + ptsTxt(k),
     !WE() ? '' : `Прибыль за последние 12 мес. <b>${usd(r.ep[i])}</b>: выручка минус себестоимость${v.ok ? ` минус откат снабженцу ${usd(v.ok)}` : ''} ${usd(v.gp * 12 / v.sp)}${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес., пересчитано на год)' : ''}, минус ${S.rate}% годовых на средний долг ${usd(v.ad)}. <b>${Math.round(r.pos[i])}-е место из ${r.n[i]}</b>.`,
     g6 === null ? (v.x6 > 0 ? 'Год назад в эти месяцы не покупал — новый клиент.' : 'Ни сейчас, ни год назад в эти 6 месяцев не покупал.') :
       `За 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад — <b>${Math.round(g6)}%</b>.`,
     `Покупки в <b>${v.ac} мес. из ${v.sp}</b>${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес.)' : ''}.`,
-    v.tr > 100 ? `Должен за тару (ящики) <b>${usd(v.tr)}</b>; самая старая тара не возвращается <b>${v.ta} дн.</b>` : 'Долга за тару нет.'];
-  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button><button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Вежливое письмо клиенту от менеджера: благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word)</button><button id="letterT" title="Тот же текст письма клиенту — в буфер обмена: вставить в Telegram или почту.">📋 Текст письма клиенту</button></div>
+    v.tr > TMIN ? `Не вернул тару: <b>${yash(v.tr)}</b>; самая старая не возвращается <b>${v.ta} дн.</b>` : 'Вся тара возвращена.'];
+  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button><button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Деловое письмо клиенту от менеджера на узбекском: условия (срок сейчас и новый, лимит, тара в штуках), благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word, узб.)</button><button id="letterT" title="Тот же текст письма клиенту (на узбекском) — в буфер обмена: вставить в Telegram или почту.">📋 Текст письма клиенту</button></div>
   <div style="display:flex;gap:18px;align-items:center;margin:14px 0 4px;flex-wrap:wrap"><div>${badge(r.col[i], r.sc[i], 1)}</div>
     <div><h1>${esc(c.n)}</h1><div class="sub">${esc(c.m || 'менеджер не указан')} · данные на ${mdate(i)}</div></div></div>
-  ${r.over[i] && !r.late[i] && !r.stuck[i] ? `<div class="card warn">${c.lm === 1 ? 'В 1С у клиента только предоплата' : 'Лимит долга в 1С — ' + usd(c.lm)}, а долг без тары ${usd(v.d - v.tr)}. Поэтому клиент красный (без этого правила балл был бы ${bal(r.raw[i])}).</div>` : ''}
+  ${r.over[i] && !r.late[i] && !r.stuck[i] ? `<div class="card warn">${c.lm === 1 ? 'В 1С у клиента только предоплата' : 'Лимит долга в 1С — ' + usd(c.lm)}, а долг ${usd(v.d)}. Поэтому клиент красный (без этого правила балл был бы ${bal(r.raw[i])}).</div>` : ''}
   ${r.prob[i] ? `<div class="card warn">Испытательный месяц: прошлый месяц клиент закрыл красным из-за опоздания (защиты баллами поведения не было). Поэтому сейчас он не выше жёлтого: балл не выше ${S.green - 1} (по частям было бы ${bal(r.raw[i])}). Зелёным станет после месяца без опоздания.</div>` : ''}
   ${r.late[i] && !r.stuck[i] ? `<div class="card warn">Срок оплаты ${TW} — ${T0of(c, v, i)} дн.${Tcur(c) ? '' : ' (не задан, считаем от ' + S.baseDays + ')'}, а самая старая неоплаченная отгрузка ждёт ${v.a} дн. Защиты баллами поведения нет, поэтому клиент красный и балл не выше ${Math.max(S.capMin, S.red - 1 - S.capStep * (r.lst[i] - 1))} (по частям было бы ${bal(r.raw[i])}). Каждые ${S.cutStep} дн. без оплаты потолок балла ниже ещё на ${S.capStep}.</div>` : ''}
   ${r.gr[i] && !r.stuck[i] && !r.over[i] ? `<div class="card warn">Опаздывает: срок ${T0of(c, v, i)} дн., самая старая неоплаченная отгрузка ждёт ${v.a} дн. Баллы поведения дают дни на оплату, поэтому клиент пока жёлтый, а не красный: балл не выше ${S.green - 1} (по частям было бы ${bal(r.raw[i])}).</div>` : ''}
@@ -923,7 +926,7 @@ function rulesView() {
     вниз — станет хуже; круто вверх или вниз — сразу через цвет (например, из зелёного в красный).
     Число — насколько программа уверена: <span class="fc">${arrow(2, 1, 24)}<b>61%</b></span> у зелёного клиента значит «станет жёлтым»: раньше так вышло у 61 из 100 похожих клиентов.
     Похожие — какие, сказано в разделе «Прогноз» ниже; история — с ${from}. Как прогноз сбывался — на вкладке «Проверка прогноза».</p>
-    <p><b>Ждёт оплаты</b> — сколько дней ждёт оплаты самая старая неоплаченная отгрузка (без тары). Под числом — «обычно» у этого клиента и срок оплаты ${BASE ? `из карточки 1С на ${BASE} (он же максимум срока)` : 'из карточки 1С'}.</p>
+    <p><b>Ждёт оплаты</b> — сколько дней ждёт оплаты самая старая неоплаченная отгрузка (тара — отдельно, в штуках). Под числом — «обычно» у этого клиента и срок оплаты ${BASE ? `из карточки 1С на ${BASE} (он же максимум срока)` : 'из карточки 1С'}.</p>
     ${WE() ? `<p><b>Прибыль за 12 мес.</b> — не календарный год, а последние 12 месяцев по сегодняшний день: выручка минус себестоимость, минус откат снабженцу, минус ${S.rate}% годовых на средний долг клиента.</p>` : `<p><b>Покупки за 3 мес.</b> — сколько клиент купил за последние 3 месяца в процентах от тех же месяцев год назад (тонны; у кого тонн нет — выручка); под числом — сумма покупок за 3 месяца. Меньше ${S.sVol}% — красное.</p>`}
     <p><b>Долг сегодня</b> — сколько клиент должен нам сегодня по 1С (счёт 4000), вся сумма, вместе с тарой. «Предоплата» — клиент заплатил вперёд.</p></details>
   <details class="box"><summary>Балл от 0 до 100 — это сумма пяти частей</summary>
@@ -943,7 +946,7 @@ function rulesView() {
     <p>Тонны за последние 6 месяцев против тех же 6 месяцев год назад (у кого нет тонн — выручка). Так сезон не мешает.</p>
     <p>${inp('gFull')}% и больше — все баллы. ${inp('gZero')}% и меньше — 0. Год назад в эти месяцы не покупал (новый клиент) — 3/4 баллов.</p></details>
   <details class="box"><summary>4. Покупает регулярно</summary><p>В скольких месяцах из последних 12 были покупки. У нового клиента — из его месяцев с нами.</p></details>
-  <details class="box"><summary>5. Возвращает тару</summary><p>Ящики, которые клиент взял под возврат (карточки «Тара» в 1С). Смотрим, сколько дней не возвращается самая старая тара.
+  <details class="box"><summary>5. Возвращает тару</summary><p>Ящики, которые клиент взял под возврат (карточки «Тара» в 1С). Тару считаем в штуках, а не в деньгах: в долг клиента она не входит. Смотрим, сколько дней не возвращается самая старая тара.
     Всю тару вернул или самая старая не дольше ${inp('taraFull')} дней — все баллы, ${inp('taraZero')} дней и больше — 0.
     У клиента без тары этой части нет: её баллы добавляются к «Платит быстро».</p></details>
   <details class="box"><summary>Цвет</summary>
@@ -953,7 +956,7 @@ function rulesView() {
     <p><b>Опоздание:</b> самая старая неоплаченная отгрузка ждёт дольше срока клиента больше чем на ${inp('termPlus')} дн. ${sel('termRed', [1, 0])} (1 — правило включено, 0 — выключено). Галочку «Не проверять лимит» не учитываем. 
     Пока опоздание закрыто баллами поведения (1 балл = 1 день) — клиент <b>не выше жёлтого</b>, балл не выше ${S.green - 1}. Защита кончилась или баллов не было — <b>красный</b>, балл не выше ${S.red - 1};
     каждые следующие ${S.cutStep} дней без оплаты потолок балла ниже ещё на ${inp('capStep')}: ${S.red - 1 - S.capStep}, ${S.red - 1 - 2 * S.capStep}, ${S.red - 1 - 3 * S.capStep}, но не ниже ${inp('capMin')}.</p>
-    <p><b>Лимит долга из 1С:</b> если долг без тары больше лимита из карточки 1С — клиент красный. ${sel('limRed', [1, 0])} (1 — включено). Лимит 0 в 1С — не задан, правило не действует;
+    <p><b>Лимит долга из 1С:</b> если долг больше лимита из карточки 1С — клиент красный. ${sel('limRed', [1, 0])} (1 — включено). Лимит 0 в 1С — не задан, правило не действует;
     1 — только предоплата. Новые лимиты из понедельничного Excel начнут действовать здесь, только когда их внесут в 1С.</p>
     <p><b>Испытательный месяц:</b> ${sel('probation', [0, 1])} (1 — включён). Клиент, который закрыл месяц красным из-за опоздания, на конец следующего месяца не выше жёлтого: балл не выше ${S.green - 1}, даже если он всё оплатил. Зелёным становится после месяца без опоздания. Если на это опоздание потрачены баллы поведения — испытательного месяца нет.</p>
     <p><b>Застрявшие деньги:</b> если долг старше ${sel('stuckDays', BR.filter(d => d >= 90))} дней больше $${inp('minUsd', 84)} — клиент всегда красный, сколько бы баллов ни набрал.
@@ -1054,53 +1057,77 @@ function reasons(k, i = NOW) {
   if (r.prob[i]) out.push(`испытательный месяц после опоздания: не выше жёлтого, балл не выше ${S.green - 1}`);
   if (r.gr[i]) out.push(`опаздывает, но под защитой баллов поведения: срок ${T0of(c, v, i)} дн., самая старая неоплаченная отгрузка ждёт ${v.a} дн. — не выше жёлтого, балл не выше ${S.green - 1}`);
   if (r.late[i]) out.push(`просрочен срок оплаты ${TW}: срок ${T0of(c, v, i)} дн., а самая старая неоплаченная отгрузка ждёт ${v.a} дн.`);
-  if (r.over[i]) out.push(CL[k].lm === 1 ? `в 1С только предоплата, а долг ${usd(v.d - v.tr)}` : `долг ${usd(v.d - v.tr)} больше лимита из 1С ${usd(CL[k].lm)}`);
+  if (r.over[i]) out.push(CL[k].lm === 1 ? `в 1С только предоплата, а долг ${usd(v.d)}` : `долг ${usd(v.d)} больше лимита из 1С ${usd(CL[k].lm)}`);
   if (r.stuck[i]) out.push(`деньги застряли: долг старше ${S.stuckDays} дней — ${usd(olderThan(v, S.stuckDays))}`);
   out.push(...r.sig[i]);
-  if (v.tr > 100 && v.ta > S.taraFull) out.push(`не возвращает тару: ${usd(v.tr)}, самая старая ${v.ta} дн.`);
+  if (v.tr > TMIN && v.ta > S.taraFull) out.push(`не возвращает тару: ${yash(v.tr)}, самая старая ${v.ta} дн.`);
   return out;
 }
-// Письмо клиенту: файл Word (.doc) или текст в буфер (copy) — вежливое письмо от менеджера. Балл и «сигнал» клиенту не пишем:
-// факты из акта сверки (долг, дни, срок, лимит, тара), благодарность и просьба. «Зелёный / жёлтый» называем только там, где так решила встреча 10.12.2026.
+// Письмо клиенту: файл Word (.doc) или текст в буфер (copy) — деловое письмо от менеджера на узбекском, латиницей (решение 11.12.2026).
+// Балл и «сигнал» клиенту не пишем: факты из акта сверки (долг, дни, срок, лимит, тара в штуках), новый срок и лимит, благодарность и просьба.
+// Новый срок и снижение лимита называем цифрами («с 62 до 50 дн.»); обещание повысить лимит — без цифр и дат (решение 10.12.2026).
 function letterClient(k, copy) {
   const c = CL[k], r = RES[k], i = NOW, v = V(c, i), l = limits(k);
-  const day = `${ASOF.getDate()} ${RUG[ASOF.getMonth()]} ${ASOF.getFullYear()}`, dn = x => `${x} дн.`;
-  const D = Math.max(0, c.d[i] - (v.tr || 0)), T0 = T0of(c, v, i), late = !c.nt && D > 100 && lateInfo(c, v, i).L > 0;
-  const overL = !c.nt && c.lm > 1 && D > c.lm, sigBuy = r.sig[i].find(x => x.startsWith('покупает')), quiet = !(v.s3 > 0), tara = v.tr > 100 && v.ta > S.taraFull;
+  const MUZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+  const day = `${ASOF.getFullYear()}-yil ${ASOF.getDate()}-${MUZ[ASOF.getMonth()]}`, dn = x => `${x} kun`;
+  const us = x => (x < 0 ? '−$' : '$') + nf(Math.abs(Math.round(x)));
+  const D = Math.max(0, c.d[i]), T0 = T0of(c, v, i), late = !c.nt && D > 100 && lateInfo(c, v, i).L > 0;
+  const overL = !c.nt && c.lm > 1 && D > c.lm, sigBuy = r.sig[i].find(x => x.startsWith('покупает')), quiet = !(v.s3 > 0), tara = v.tr > TMIN && v.ta > S.taraFull;
   const sigPay = r.col[i] === 2 && r.sig[i].some(x => !x.startsWith('покупает')), dd = sigPay && !late ? daysDown(k) : null, g3 = pctOf(v.x3, v.y3), kind = ADV[k].kind;
+  // условия: что сейчас и что будет. Tn — срок сейчас (в 1С; не задан — срок-база), nT — новый срок из предложения недели
+  const on = l && !l.nt, Tn = on ? l.T || T0 : T0, nT = on ? l.nT : Tn;
+  const toPre = on && !l.pre && nT === 0, cutT = on && !l.pre && nT > 0 && nT < Tn, upT = on && !l.pre && l.T > 0 && nT > l.T, back = on && l.back;
+  const cutL = on && !l.pre && !toPre && l.cur > 1 && l.nL > 1 && l.nL < l.cur;
+  const tOf = T0 === Tn ? `kelishilgan to‘lov muddati — ${dn(T0)}` : `ushbu yuk uchun amal qilgan to‘lov muddati — ${dn(T0)}`;
+  const F = [];   // строки таблицы «Hisobingiz»
+  F.push(['Qarzdorlik', us(D > 100 ? D : 0)]);
+  if (D > 100) F.push(['Eng eski to‘lanmagan yuk', `jo‘natilganiga ${dn(v.a)} bo‘ldi`]);
+  if (on) F.push(l.pre && !back ? ['To‘lov sharti', 'oldindan to‘lov'] : back ? ['To‘lov muddati (hozirgi → yangi)', `oldindan to‘lov → ${dn(nT)}`]
+    : toPre ? ['To‘lov muddati (hozirgi → yangi)', `${dn(Tn)} → oldindan to‘lov`] : cutT || upT ? ['To‘lov muddati (hozirgi → yangi)', `${dn(Tn)} → ${dn(nT)}`] : ['To‘lov muddati', dn(Tn)]);
+  if (on && back) F.push(['Kredit limiti (yangi)', us(l.nL)]);
+  else if (on && !l.pre && !toPre && l.cur > 1) F.push(cutL ? ['Kredit limiti (hozirgi → yangi)', `${us(l.cur)} → ${us(l.nL)}`] : ['Kredit limiti', us(l.cur)]);
+  if (v.tr > TMIN) F.push(['Qaytarilmagan idishlar (yashiklar)', `${nf(v.tr)} ta, eng eskisi ${v.ta} kundan beri sizda`]);
   const P = [], ask = [];
-  P.push('Благодарим вас за сотрудничество с САМ ПЛАСТ. Мы ценим работу с вами и хотим, чтобы она оставалась удобной для обеих сторон.');
+  P.push('SAM PLAST bilan hamkorlik qilayotganingiz uchun minnatdorchilik bildiramiz. Biz hamkorligimizni qadrlaymiz va u har ikki tomon uchun qulay bo‘lib qolishini istaymiz.');
   if (late) {
-    P.push(`По нашим данным на ${day}, одна из отгрузок ждёт оплаты уже <b>${dn(v.a)}</b> при согласованном сроке ${dn(T0)}. Общая сумма к оплате — <b>${usd(D)}</b>. Возможно, платёж уже в пути или мы чего-то не учли — тогда, пожалуйста, сообщите нам.`);
-    ask.push('оплатить просроченную отгрузку или сообщить удобную для вас дату оплаты');
-    if (l && l.can && l.can.kind === 'grace') P.push('За аккуратную оплату в прошлые месяцы у вас накоплены бонусные баллы: 1 балл = 1 день на оплату. ' + (l.can.left ? `У вас есть ещё <b>${dn(l.can.left)}</b>, чтобы оплатить эту отгрузку без изменения условий работы.` : 'Сегодня последний день, когда эту отгрузку можно оплатить без изменения условий работы.'));
-    P.push('Пока оплата не поступила, программа не позволяет нам оформить новую отгрузку. Как только платёж придёт, мы сразу продолжим отгрузки.');
+    P.push(`Bizning ma’lumotlarimizga ko‘ra, ${day} holatiga yuklaringizdan biri <b>${v.a} kundan beri</b> to‘lovni kutmoqda, holbuki ${tOf}. To‘lanishi lozim bo‘lgan umumiy summa — <b>${us(D)}</b>. Agar to‘lov allaqachon amalga oshirilgan bo‘lsa yoki bizning ma’lumotlarimiz to‘liq bo‘lmasa, iltimos, bizga xabar bering.`);
+    ask.push('muddati o‘tgan yuk uchun to‘lovni amalga oshirish yoki o‘zingizga qulay to‘lov sanasini ma’lum qilish');
+    if (l && l.can && l.can.kind === 'grace') P.push('O‘tgan oylarda to‘lovlarni o‘z vaqtida amalga oshirganingiz uchun hisobingizda bonus ballar to‘plangan: 1 ball muddati o‘tgan yukni to‘lash uchun 1 qo‘shimcha kun beradi. ' + (l.can.left ? `Ushbu yukni hamkorlik shartlari o‘zgarmagan holda to‘lash uchun sizda yana <b>${dn(l.can.left)}</b> bor.` : 'Bugun — ushbu yukni hamkorlik shartlari o‘zgarmagan holda to‘lash mumkin bo‘lgan oxirgi kun.'));
+    if (toPre) P.push(`To‘lov muddati ancha o‘tib ketgani sababli, qarzdorlik to‘langunga qadar hisobingiz <b>oldindan to‘lov</b> asosiga ${l.tDone ? 'o‘tkazildi' : 'o‘tkaziladi'}.`);
+    else if (cutT) P.push(`To‘lov muddati o‘tgani sababli, yangi yuklaringiz uchun to‘lov muddati <b>${Tn} kundan ${nT} kunga</b> ${l.tDone ? 'qisqartirildi' : 'qisqartiriladi'}. Qoidalarimizga ko‘ra, kechikishning har bir keyingi ${S.cutStep} kuni uchun muddat dastlabki muddatning yana ${S.cut} foiziga qisqaradi. Qarzdorlik to‘langach, dastlabki muddatni mamnuniyat bilan tiklaymiz.`);
+    P.push('E’tiboringizga shuni ma’lum qilamizki, muddati o‘tgan to‘lov mavjud bo‘lganda tizimimiz yangi yukni rasmiylashtirishga ruxsat bermaydi. To‘lov kelib tushishi bilanoq yuk jo‘natishni davom ettiramiz.');
   } else if (D > 100) {
-    P.push(`На ${day} сумма к оплате составляет <b>${usd(D)}</b>. Самая ранняя отгрузка ждёт оплаты ${dn(v.a)} при согласованном сроке ${dn(T0)}` + (T0 - v.a > 0 ? ` — до срока ещё ${dn(T0 - v.a)}.` : ' — срок подходит сегодня.') + (sigPay ? '' : ' Спасибо, что платите вовремя.'));
-  } else if (!quiet) P.push('На сегодня неоплаченных отгрузок у вас нет. Спасибо, что платите вовремя, — для нас это очень важно.');
-  if (dd) { P.push(`Мы заметили, что оплата стала приходить позже, чем обычно. Если так пойдёт дальше, через <b>${dn(dd.d)}</b> ` + (dd.to ? 'вы перейдёте из группы самых надёжных («зелёных») клиентов в «жёлтую»' : 'оплата выйдет за согласованный срок') + ', а это может испортить деловые отношения между нашими компаниями. Нам бы очень этого не хотелось.'); ask.push('оплатить самую раннюю отгрузку в ближайшие дни'); }
+    P.push(`${day} holatiga qarzdorligingiz — <b>${us(D)}</b>. Eng eski yuk ${v.a} kundan beri to‘lovni kutmoqda; ${tOf}` + (T0 - v.a > 0 ? `, muddat tugashiga ${dn(T0 - v.a)} qoldi.` : ', to‘lov muddati bugun tugaydi.') + (sigPay ? '' : ' To‘lovlarni o‘z vaqtida amalga oshirayotganingiz uchun rahmat.'));
+  } else if (!quiet) P.push('Bugungi kunda to‘lanmagan yuklaringiz yo‘q. To‘lovlarni o‘z vaqtida amalga oshirayotganingiz uchun rahmat — bu biz uchun juda muhim.');
+  if (!late && upT) P.push(`Qarzdorlikni to‘laganingiz uchun rahmat. To‘lov muddatingiz <b>${Tn} kundan ${nT} kunga</b> ${l.tDone ? 'tiklandi' : 'tiklanadi'}.`);
+  if (!late && (cutT || toPre)) P.push(toPre ? `E’tiboringizga ma’lum qilamizki, hisobingiz <b>oldindan to‘lov</b> asosiga ${l.tDone ? 'o‘tkazildi' : 'o‘tkaziladi'}.` : `E’tiboringizga ma’lum qilamizki, yangi yuklaringiz uchun to‘lov muddati <b>${Tn} kundan ${nT} kunga</b> ${l.tDone ? 'o‘zgartirildi' : 'o‘zgartiriladi'}.`);
+  if (back) P.push(`Siz ketma-ket uch oy davomida oldindan to‘lov asosida xarid qildingiz va qarzdorligingiz yo‘q. Shu sababli sizga yana kredit shartlarini taklif etishdan mamnunmiz: to‘lov muddati — <b>${dn(nT)}</b>, kredit limiti — <b>${us(l.nL)}</b>.`);
+  if (dd) { P.push(`So‘nggi paytlarda to‘lovlaringiz odatdagidan kechroq kelib tushayotganini payqadik. Agar shunday davom etsa, <b>${dn(dd.d)}dan so‘ng</b> ` + (dd.to ? 'hisobingiz eng ishonchli («yashil») mijozlar guruhidan «sariq» guruhga o‘tadi' : 'to‘lov kelishilgan muddatdan o‘tib ketadi') + ', bu esa hamkorlik shartlarimizga ta’sir qilishi mumkin. Biz buni aslo istamas edik.'); ask.push('eng eski yuk uchun to‘lovni yaqin kunlarda amalga oshirish'); }
   if (overL) {
-    P.push(`Сумма долга (${usd(D)}) сейчас выше согласованного лимита (${usd(c.lm)}). Чтобы новые заказы отгружались без задержек, просим погасить часть долга.`);
-    ask.push('погасить часть долга, чтобы он был в пределах лимита');
+    P.push(`Hozirda qarzdorligingiz (${us(D)}) kelishilgan kredit limitidan (${us(c.lm)}) oshib ketgan. Yangi buyurtmalar kechikishsiz jo‘natilishi uchun qarzdorlikning bir qismini to‘lashingizni so‘raymiz.`);
+    ask.push('qarzdorlikni kredit limiti doirasiga keltirish');
   }
-  if (tara) { P.push(`Также напоминаем о возвратной таре на сумму <b>${usd(v.tr)}</b>: самая ранняя находится у вас ${dn(v.ta)}.`); ask.push('вернуть тару или сообщить, когда это будет удобно'); }
-  if (quiet) { P.push('Мы давно не получали от вас заказов и хотели бы узнать, всё ли в порядке. Если вас что-то не устроило в цене, качестве или сроках поставки — пожалуйста, напишите нам, мы постараемся это исправить.'); ask.push('сообщить, планируете ли вы заказы в ближайшее время'); }
-  else if (sigBuy) { P.push('Раньше ваши закупки были больше' + (g3 !== null ? `: за последние 3 месяца вы заказали ${Math.round(g3)}% от того, что брали в те же месяцы год назад` : '') + '. Подскажите, пожалуйста, что стало причиной снижения и чем мы можем помочь — ценой, качеством, сроками поставки?'); ask.push('сообщить, чем мы можем быть полезны'); }
-  if (!late && !overL && !dd && l && !l.pre && !l.nt && kind === 'grow') {
-    P.push('Вы растёте — мы это видим и ценим. Мы пересмотрим ваш лимит долга в большую сторону.'); }
-  if (!late && !overL && !dd && l && !l.pre && !l.nt && kind === 'ok' && l.loyal) P.push('Вы уже давно в числе наших самых надёжных клиентов — мы это ценим и пересмотрим ваш лимит долга в большую сторону.');
-  if (!late && !overL && !quiet && !sigBuy && l && l.P >= S.ptsCap) P.push('Отдельное спасибо за стабильную работу: вы один из наших самых надёжных партнёров.');
-  const body = `<p style="color:#555">${day}</p><p><b>${esc(c.mcn || c.n)}</b></p><p>Уважаемые партнёры!</p>` + P.map(t => `<p>${t}</p>`).join('') +
-    (ask.length ? `<p><b>Просим вас:</b></p><ul>${ask.map(t => `<li>${t[0].toUpperCase() + t.slice(1)}.</li>`).join('')}</ul>` : '') +
-    `<p>Если у вас есть вопросы по расчётам, мы с радостью пришлём акт сверки.</p><p>С уважением,<br>${esc(c.m || 'ваш менеджер')}<br>САМ ПЛАСТ</p>`;
-  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Письмо клиенту</title>
+  if (cutL) P.push(`Navbatdagi qayta ko‘rib chiqish natijasiga ko‘ra, kredit limitingiz <b>${us(l.cur)} → ${us(l.nL)}</b> qilib ${l.lDone ? 'o‘zgartirildi' : 'o‘zgartiriladi'}.`);
+  if (tara) { P.push(`Shuningdek, <b>${nf(v.tr)} ta qaytariladigan yashik</b> hali qaytarilmaganini eslatib o‘tamiz: ularning eng eskisi ${v.ta} kundan beri sizda.`); ask.push('yashiklarni qaytarish yoki buni qachon amalga oshirish qulayligini ma’lum qilish'); }
+  if (quiet) { P.push('Anchadan beri sizdan buyurtma olmadik va hammasi joyida ekaniga ishonch hosil qilmoqchimiz. Agar narx, sifat yoki yetkazib berish muddatlari bo‘yicha biror narsa sizni qoniqtirmagan bo‘lsa, iltimos, bizga yozing — uni hal etishga harakat qilamiz.'); ask.push('yaqin vaqt ichida buyurtma berishni rejalashtirayotganingiz haqida xabar berish'); }
+  else if (sigBuy) { P.push('Ilgari xaridlaringiz hajmi kattaroq edi' + (g3 !== null ? `: so‘nggi uch oyda o‘tgan yilning shu oylaridagi hajmning ${Math.round(g3)} foizi miqdorida buyurtma berdingiz` : '') + '. Iltimos, kamayish sababini hamda narx, sifat yoki yetkazib berish muddatlari bo‘yicha qanday yordam bera olishimizni ma’lum qilsangiz.'); ask.push('sizga qanday foydali bo‘la olishimizni ma’lum qilish'); }
+  if (!late && !overL && !dd && l && !l.pre && !l.nt && kind === 'grow') P.push('Biz bilan savdo hajmingiz o‘sib bormoqda — buni ko‘ryapmiz va qadrlaymiz. Kredit limitingizni oshirish tomonga qayta ko‘rib chiqamiz.');
+  if (!late && !overL && !dd && l && !l.pre && !l.nt && kind === 'ok' && l.loyal) P.push('Siz uzoq vaqtdan beri eng ishonchli mijozlarimiz qatoridasiz. Buni qadrlaymiz va kredit limitingizni oshirish tomonga qayta ko‘rib chiqamiz.');
+  if (!late && !overL && !quiet && !sigBuy && l && l.P >= S.ptsCap) P.push('Barqaror ishlayotganingiz uchun alohida minnatdorchilik bildiramiz: siz eng ishonchli hamkorlarimizdan birisiz.');
+  const td = 'style="padding:3pt 8pt;border:1px solid #bbb"';
+  const facts = copy ? `<p>${day} holatiga hisobingiz:</p>` + F.map(([a, b]) => `<p>• ${a}: ${b}</p>`).join('')
+    : `<p><b>${day} holatiga hisobingiz</b></p><table style="border-collapse:collapse;font-size:11pt">${F.map(([a, b]) => `<tr><td ${td}>${a}</td><td ${td}><b>${b}</b></td></tr>`).join('')}</table>`;
+  const body = `<p style="color:#555">${day}</p><p><b>${esc(c.mcn || c.n)}</b></p><p><b>Mavzu: SAM PLAST bilan hisob-kitoblaringiz holati</b></p><p>Hurmatli hamkorlar!</p><p>${P[0]}</p>` + facts + P.slice(1).map(t => `<p>${t}</p>`).join('') +
+    (ask.length ? `<p><b>Sizdan quyidagilarni iltimos qilamiz:</b></p><ul>${ask.map(t => `<li>${t[0].toUpperCase() + t.slice(1)}.</li>`).join('')}</ul>` : '') +
+    `<p>Hisob-kitoblar bo‘yicha savollaringiz bo‘lsa, solishtirma dalolatnomani mamnuniyat bilan yuboramiz.</p><p>Hurmat bilan,<br>${esc(c.m || 'menejeringiz')}<br>SAM PLAST</p>`;
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Mijozga xat</title>
     <style>body{font-family:Calibri,Arial,sans-serif;font-size:12pt;line-height:1.35}li{margin:2pt 0}</style></head><body>${body.replace(/\.\./g, '.')}</body></html>`;
-  if (copy) { const txt = body.replace(/<li>/g, '• ').replace(/<\/(p|li|ul)>|<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').replace(/\.\./g, '.').trim();
+  if (copy) { const txt = body.replace(/<li>/g, '• ').replace(/<\/(p|li|ul)>|<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').replace(/\.\./g, '.').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
     const old = () => { if (typeof document === 'undefined' || !document.body) return; const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); };   // без https (страница по сети) буфер доступен только так
     if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(old); else old();
     return txt; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + html], { type: 'application/msword' }));
-  a.download = `Письмо клиенту — ${c.n.replace(/[\/:*?"<>|]/g, '')} ${DATA.asof.slice(0, 10)}.doc`; a.click();
+  a.download = `Mijozga xat — ${c.n.replace(/[\/:*?"<>|]/g, '')} ${DATA.asof.slice(0, 10)}.doc`; a.click();
   return html;
 }
 // Письмо менеджеру: файл Word (.doc) — короткая записка, что не так с клиентом и что сделать
@@ -1115,7 +1142,8 @@ function letter(k) {
   <p>${why.length ? '<b>Что не так:</b></p><ul>' + why.map(t => `<li>${esc(dot(t))}</li>`).join('') + '</ul>' : 'Сейчас всё в порядке.</p>'}
   <p><b>Что сделать:</b></p><ol>${todoList}</ol>
   <table style="border-collapse:collapse;font-size:10pt;margin-top:6pt">
-  ${row('Долг сегодня', usd(c.d[i]) + (v.tr > 100 ? ` (из него тара ${usd(v.tr)})` : ''))}
+  ${row('Долг сегодня', usd(c.d[i]))}
+  ${v.tr > TMIN ? row('Тара не возвращена', `${yash(v.tr)}, самая старая ${v.ta} дн.`) : ''}
   ${row('Самая старая неоплаченная отгрузка ждёт', v.a + ' дн.' + (r.usual[i] !== null ? ` (обычно ${Math.round(r.usual[i])})` : ''))}
   ${l ? row('Срок оплаты в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.back ? `предоплата → ${l.nT} дн.` : l.pre ? 'предоплата' : `${l.T || 'не задан'} → ${l.nT} дн.`) : ''}
   ${l ? row('Лимит долга в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.back ? `предоплата → ${usd(l.nL)}` : l.pre ? 'предоплата' : `${l.cur ? usd(l.cur) : 'не задан'} → ${l.nL === null ? 'не считаем' : usd(l.nL)}`) : ''}
@@ -1178,7 +1206,7 @@ function xlsxBlob(head, rows, widths, top = [], sname = 'Клиенты') {
 }
 function csv() {
   const P_ = WE(), pi = PARTS.map((p, j) => j).filter(j => j !== 1 || P_);   // прибыль выключена — её столбцов в файле нет
-  const head = ['Клиент', 'Менеджер', 'Цвет', 'Балл', ...pi.map(j => PARTS[j]), 'Ждёт оплаты, дн.', BASE ? `Срок (как в 1С на ${BASE}), дн.` : 'Срок, дн.', 'Долг сегодня $ (минус — предоплата)', 'Из него за тару $',
+  const head = ['Клиент', 'Менеджер', 'Цвет', 'Балл', ...pi.map(j => PARTS[j]), 'Ждёт оплаты, дн.', BASE ? `Срок (как в 1С на ${BASE}), дн.` : 'Срок, дн.', 'Долг сегодня $ (минус — предоплата)', 'Тара не возвращена, шт.',
     ...(P_ ? ['Откат за 12 мес. $', 'Прибыль за последние 12 мес. $', 'Место по прибыли'] : ['Выручка за последние 12 мес. $']), 'Сигнал', 'Прогноз на ' + S.H + ' мес. (цвет, насколько уверены)', 'Что делать'];
   const rows = [];
   CL.forEach((c, k) => { const r = RES[k]; if (r.col[NOW] === null) return;

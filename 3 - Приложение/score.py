@@ -87,6 +87,10 @@ RECON = dict(cards=len(bad), usd=round(sum(abs(v - b) for v, b in bad), 2))
 print('reconciliation with 1C balance:', RECON, flush=True)
 m['Клиент'] = m['КодК'].map(unit_of)
 m['ДолгТ'] = np.where(m['КодК'].isin(TARA), m['Долг'], 0.0)
+# Тару считаем в штуках, а не в деньгах (решение 11.12.2026): ящик в 1С идёт по залоговой цене TARA_PRICE, поэтому
+# штуки = остаток карточки «Тара» ÷ цена. В долг, продажи, оплаты и выручку клиента деньги карточек «Тара» не входят.
+TARA_PRICE = 65.0
+m.loc[m['КодК'].isin(TARA), ['Выручка', 'Себест', 'Продажи', 'Оплаты']] = 0.0
 COLS = ['Выручка', 'Себест', 'Откат', 'Тонн', 'Продажи', 'Оплаты', 'Долг', 'ДолгТ']
 um = m.groupby(['Клиент', 'Мес'])[COLS].sum()
 card_rev = m.groupby('КодК')['Выручка'].sum()
@@ -137,11 +141,11 @@ def blend(x, keep_last=False):
     y[L] = x[L] if keep_last else x[L] + (1 - FRAC) * x[L - 1]
     return y
 FIELDS = ['a', 'd', 'o', 'gp', 'ad', 'rv', 'x6', 'y6', 'x3', 'y3', 'ac', 'sp', 's3', 'p3', 'ok', 'tr', 'ta', 'rn', 'el', 'rs']
-# a  — дней ждёт оплаты самая старая неоплаченная отгрузка   d  — долг, $        o — долг старше 30/60/90/120/180/270/365 дней
+# a  — дней ждёт оплаты самая старая неоплаченная отгрузка   d  — долг без тары, $   o — долг старше 30/60/90/120/180/270/365 дней
 # gp — валовая прибыль за 12 мес   ad — средний долг   rv — выручка за 12 мес   x6/y6 — объём за 6 мес / те же месяцы год назад
 # x3/y3 — то же за 3 мес   ac — месяцев с покупками из 12   sp — сколько месяцев клиент с нами (не больше 12)   s3/p3 — куплено/оплачено за 3 мес
-# ok — откат снабженцу за 12 мес (уже вычтен из gp)   tr — долг за тару (ящики), $   ta — дней не возвращается самая старая тара
-# a, o считаются без тары: тара — отдельная часть балла
+# ok — откат снабженцу за 12 мес (уже вычтен из gp)   tr — тара не возвращена, штук (ящиков)   ta — дней не возвращается самая старая тара
+# a, d, o, ad, продажи и выручка — без тары: тара — отдельная часть балла и считается в штуках
 # Базовые сроки (data/base_terms.json): пока отдел продаж не дал новые, считаем, что срок клиента — как в июне 2026 (история карточек 1С).
 # Этот срок — и максимум: хорошему клиенту выше не поднимаем (расти может лимит), опоздавшему урезаем как раньше. Файла нет — срок из 1С на сегодня.
 _bt = os.path.join(DATA, 'base_terms.json')
@@ -176,6 +180,7 @@ for u in sorted(set(um.index.get_level_values(0))):
     g = um.loc[u].reindex(MONTHS).fillna(0)
     A = {k: g[k].values.astype(float) for k in COLS}
     B = {k: blend(A[k], k == 'Долг') for k in COLS} if FRAC < 1 else A
+    GD = A['Долг'] - A['ДолгТ']; GDb = blend(GD, True) if FRAC < 1 else GD   # долг без тары — для среднего долга
     sold = [k for k in range(len(MONTHS)) if A['Выручка'][k] > 0]
     first = sold[0] if sold else None
     tonnes = A['Тонн'].sum() > 0.5              # объём меряем в тоннах продукции; у кого тонн нет — в долларах выручки
@@ -196,15 +201,15 @@ for u in sorted(set(um.index.get_level_values(0))):
         if rev12 <= 0:                          # за 12 месяцев ничего не купил — в этом месяце не оцениваем
             for f in FIELDS: c[f].append(None)
             continue
-        debt, tdebt = A['Долг'][i], A['ДолгТ'][i]
-        age, older = aging(u, month_end(i), debt - tdebt)
+        tdebt = A['ДолгТ'][i]; debt = A['Долг'][i] - tdebt          # долг — без тары
+        age, older = aging(u, month_end(i), debt)
         tage = aging(u, month_end(i), tdebt, debT)[0]
         span = 12 if first in (None, 0) else min(12, max(1, i - first + 1))
         k6, k3 = min(6, i - 11), min(3, i - 11)
         v = S[vol]
         val = dict(a=age, d=round(debt), o=[round(x) for x in older],
                    gp=round(rev12 - S['Себест'][i - 11:i + 1].sum() - S['Откат'][i - 11:i + 1].sum()), ok=round(S['Откат'][i - 11:i + 1].sum()),
-                   tr=round(tdebt), ta=tage, ad=round(np.clip(S['Долг'][i - span + 1:i + 1], 0, None).mean()), rv=round(rev12),
+                   tr=max(0, int(round(tdebt / TARA_PRICE))), ta=tage, ad=round(np.clip((GDb if i == L else GD)[i - span + 1:i + 1], 0, None).mean()), rv=round(rev12),
                    x6=round(v[i - k6 + 1:i + 1].sum(), 2), y6=round(v[i - k6 - 11:i - 11].sum(), 2),
                    x3=round(v[i - k3 + 1:i + 1].sum(), 2), y3=round(v[i - k3 - 11:i - 11].sum(), 2),
                    ac=int((S['Выручка'][i - 11:i + 1] > 0).sum()), sp=span,
@@ -227,7 +232,7 @@ for u in sorted(set(um.index.get_level_values(0))):
     c['ld'] = min([(ASOF.date() - d).days for d, x in deb.get(u, []) if x > 50], default=9999)   # дней с последней отгрузки (от $50)
     c['sd'] = len(_d6); c['so'] = min(round(float(np.median(_d6))), c['s6']) if _d6 else 0   # сколько дней с отгрузками и обычная (медиана) отгрузка
     if c['a'][-1] is not None: clients.append(c); continue
-    debt_now = A['Долг'][L]
+    debt_now = A['Долг'][L] - A['ДолгТ'][L]
     if not sold and abs(debt_now) < 1: continue   # с 2023 ничего не покупал и ничего не должен
     k = sold[-1] if sold else None
     quiet.append(dict(n=u, m=c['m'], last=MONTHS[k] if sold else None, rev=round(A['Выручка'][max(0, k - 11):k + 1].sum()) if sold else 0,

@@ -23,7 +23,7 @@ const pack = (o, k, i) => {                // балл клиента k в то�
   const r = o.RES[k]; if (r.sc[i] === null || r.sc[i] === undefined) return null;
   return [r2(r.sc[i]), r.col[i], r.pt[i].map(r1), r2(r.raw[i]), (r.stuck[i] ? 1 : 0) + (r.late[i] ? 2 : 0) + (r.over[i] ? 4 : 0) + (r.prob[i] ? 8 : 0) + (r.gr[i] ? 16 : 0), r.pos[i], (r.sig[i] || []).join('; ')];
 };
-const inputs = (o, k, i) => {              // числа, из которых получился балл: [ждёт оплаты, долг, тара $, тара дн., x6, y6, мес. с покупками, мес. с нами, долг старше 180 дн.]
+const inputs = (o, k, i) => {              // числа, из которых получился балл: [ждёт оплаты, долг, тара шт., тара дн., x6, y6, мес. с покупками, мес. с нами, долг старше 180 дн.]
   const c = o.CL[k]; if (c.a[i] === null || c.a[i] === undefined) return null;
   return [c.a[i], Math.round(c.d[i]), Math.round(c.tr[i] || 0), c.ta[i] || 0, r2(c.x6[i]), r2(c.y6[i]), c.ac[i], c.sp[i], Math.round((c.o[i] || [])[o.BR.indexOf(180)] || 0)];
 };

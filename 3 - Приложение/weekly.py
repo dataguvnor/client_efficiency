@@ -249,7 +249,7 @@ for m in sorted(by):
         doc.add_paragraph().add_run('Что сделать:').bold = True
         for t in x['todo'].split('; '): doc.add_paragraph(dot(cap(t)), style='List Number')
         l = x['lim']; t = doc.add_table(rows=0, cols=2); t.style = 'Light Grid Accent 1'
-        for a, b in [('Долг сегодня', usd(x['d']) + (f" (из него тара {usd(x['tr'])})" if x['tr'] > 100 else '')),
+        for a, b in [('Долг сегодня', usd(x['d'])), *([('Тара не возвращена', f"{x['tr']} шт.")] if x['tr'] > 1 else []),
                      ('Самая старая неоплаченная отгрузка ждёт', f"{x['a']} дн." + (f" (обычно {round(x['usual'])})" if x['usual'] is not None else '')),
                      ('Срок оплаты в 1С: сейчас → предлагаем', str(arrow(term_now(l), term_new(l))) + (' дн.' if isinstance(term_new(l), int) else '')),
                      ('Лимит долга в 1С: сейчас → предлагаем', str(arrow(lim_now(l), lim_new(l), True))),

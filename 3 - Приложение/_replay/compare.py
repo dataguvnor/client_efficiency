@@ -42,7 +42,7 @@ def met(p, s):
         ('Клиентов с превышением итогового лимита на снимке страницы', sum(
             1 for w in W if w['end']['L'] > 1 and not sim.CL[w['k']]['nt']
             and sim.CL[w['k']]['a'][-1] is not None
-            and sim.CL[w['k']]['d'][-1] - sim.CL[w['k']]['tr'][-1] > w['end']['L'])),
+            and sim.CL[w['k']]['d'][-1] > w['end']['L'])),
         ('Покупки в прогоне, $', sum(w['sim'] for w in W)),
         ('  из них предполагаемые (по тренду), $', sum(w['assumed'] for w in W)),
         ('Настоящие заказы, которые бот не пропустил (без блокировки — не пропустил бы), $', sum(wk(w, 'blk_real') for w in W)),

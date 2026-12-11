@@ -57,7 +57,7 @@ def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None, G=0):   # G — 
     pay = (S['wP'] + (0 if ht else S['wT'])) * (1 - lin(a, S['payFull'], S['payZero']))
     grow = S['wG'] * lin(100 * x6 / y6, S['gZero'], S['gFull']) if y6 > 0 else S['wG'] * (0.75 if x6 > 0 else 0.5)
     reg = S['wR'] * min(1, ac / g('sp'))
-    tara = S['wT'] * ((1 - lin(g('ta'), S['taraFull'], S['taraZero'])) if g('tr') > 100 else 1) if ht else 0
+    tara = S['wT'] * ((1 - lin(g('ta'), S['taraFull'], S['taraZero'])) if g('tr') > 1 else 1) if ht else 0   # тара — в штуках
     raw = (pay + PROF[i].get(k, 0) + grow + reg + tara) * 100 / (S['wP'] + S['wE'] + S['wG'] + S['wR'] + S['wT'])   # без прибыли — остальные части до 100
     T0 = T or S['baseDays']
     L_ = 0 if c['nt'] else max(0, a - T0); X_ = max(0, L_ - (0 if cur == 1 else G))   # срок не задан — 30 дн.; X_ — дней опоздания без защиты
@@ -81,7 +81,7 @@ for k, c in enumerate(CL):
     prev, sc, col, lt_prev, lts = None, [None] * N, [None] * N, False, [False] * N
     for i in range(N):
         if c['a'][i] is None: prev = None; lt_prev = False; continue
-        dl = c['d'][i] - c['tr'][i]
+        dl = c['d'][i]
         tm_, lm_ = (_ST[c['n']][0], _ST[c['n']][1]) if c['n'] in _ST and M[i] <= '2026-08' else (c['tm'], c['lm'])   # до сентября — срок и лимит на 31 авг.
         s, st, lt_, _, _g = score(k, i, c['a'][i], c['o'][i][BR.index(180)], int(tm_), lm_, dl)
         if lt_prev and not st: s = min(s, S['green'] - 1)        # испытательный месяц: прошлый месяц закрыт красным из-за опоздания
@@ -228,7 +228,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     base_deb = list(DEBU.get(u, []))                       # все дебеты (для FIFO), фактические
     pre_sep = [(d, v) for d, v in base_deb if d < dt.date(2026, 9, 1)]
     sale = SALE.get(u, {}); net = NET.get(u, {})
-    D0 = c['d'][iAug] - c['tr'][iAug]
+    D0 = c['d'][iAug]
     hist = sorted([(d, v) for d, v in base_deb if d < dt.date(2026, 9, 1)] + list(sale.items()))   # продажи: до сентября — дебеты, потом — только отгрузки
     real_D = {}; x = D0
     for d in DAYS:
@@ -301,7 +301,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     me_late = {j: ACT_LATE[k][j] for j in range(iAug + 1)}   # опоздал на конец месяца
     used_m = set()                                        # месяцы ('2026-09'), в которые клиент тратил баллы поведения: после них испытательного месяца нет
     out_m = set(); gused = 0                              # месяцы, когда дней на оплату не хватило; сколько баллов уже ушло на текущее опоздание
-    me_D = {j: max(0.0, (c['d'][j] or 0) - (c['tr'][j] or 0)) for j in range(iAug + 1) if c['d'][j] is not None}   # товарный долг на концы месяцев
+    me_D = {j: max(0.0, (c['d'][j] or 0)) for j in range(iAug + 1) if c['d'][j] is not None}   # товарный долг на концы месяцев
     Thist = [(START, T)]                                  # срок прогона по дням (для договорной даты оплаты)
     def T_at(day):
         if day < START: return realT(day)
@@ -463,7 +463,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
                 w_ = min(1.0, y6 / (SB['gBaseT'] if c['t'] else SB['gBaseUsd'])); grow = SB['wG'] * (0.5 + w_ * (clip((x6s / y6 - 0.30) / 0.80, 0, 1) - 0.5))
             else: grow = SB['wG'] / 2
             reg = SB['wR'] * min(1, acs / c['sp'][i_parts])
-            tara = SB['wT'] * (1 - clip(((c['ta'][i_parts] or 0) - 30) / 150, 0, 1) * clip(((c['tr'][i_parts] or 0) - 100) / max(100, 0.10 * Q), 0, 1)) if c['ht'] else 0
+            tara = SB['wT'] * (1 - clip(((c['ta'][i_parts] or 0) - 30) / 150, 0, 1) * clip(((c['tr'][i_parts] or 0) * 65 - 100) / max(100, 0.10 * Q), 0, 1)) if c['ht'] else 0
             s = pay + grow + reg + tara; severe = o180 >= S['minUsd'] or D30 >= max(1000, 0.10 * max(Dd, 0))
             T0_ = T or S['baseDays']; late = not nt and a > T0_; over = not nt and (cur > 1 and Dd > cur or cur == 1 and Dd > 100)
             col = colour_b(s, severe, prev_col)
@@ -631,7 +631,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
     return dict(pol=pol, ontime=ontime_real, o60=o60, o90=o90, peak=peak, k=k, src=src, T31=_ST.get(c['n'], [None, None])[0], L31=_ST.get(c['n'], [None, None])[1], weeks=weeks, end=dict(T=T, L=cur, pts=pts, **st), usual=usual_pay, trend=trend, theo=theo[0],
                 assumed=sum(assumed.values()), removed=sum(removed.values()), sim=sum(simsale.values()),
                 real=sum(v for d, v in sale.items() if d >= dt.date(2026, 9, 1)),
-                recon=[(str(d), round(real_D[d]), round(CL[k]['d'][i] - CL[k]['tr'][i])) for d, i in MEND.items() if CL[k]['d'][i] is not None])
+                recon=[(str(d), round(real_D[d]), round(CL[k]['d'][i])) for d, i in MEND.items() if CL[k]['d'][i] is not None])
 
 if __name__ == '__main__':
     only = sys.argv[1] if len(sys.argv) > 1 else None

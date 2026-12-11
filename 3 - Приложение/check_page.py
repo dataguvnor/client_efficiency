@@ -58,7 +58,7 @@ for i in range(N):
         prof = wE * ((n - pos[k]) / (n - 1) if n > 1 else 1)
         grow = S['wG'] * lin(100 * x['x6'] / x['y6'], S['gZero'], S['gFull']) if x['y6'] > 0 else S['wG'] * (0.75 if x['x6'] > 0 else 0.5)
         reg = S['wR'] * min(1, x['ac'] / x['sp'])
-        tara = S['wT'] * ((1 - lin(x['ta'], S['taraFull'], S['taraZero'])) if x['tr'] > 100 else 1) if ht else 0
+        tara = S['wT'] * ((1 - lin(x['ta'], S['taraFull'], S['taraZero'])) if x['tr'] > 1 else 1) if ht else 0   # тара — в штуках; один ящик не считаем
         raw = (pay + prof + grow + reg + tara) * 100 / (S['wP'] + wE + S['wG'] + S['wR'] + S['wT'])
         c = CL[k]; mc = c.get('mc') or ''
         # Опоздание: срок не задан — 30 дн.; L — дней сверх срока; G — дней защиты баллами поведения; X — дней без защиты
@@ -67,7 +67,7 @@ for i in range(N):
             if i == N - 1: G = (PTS.get(mc, 0) + PGR.get(mc, 0)) if PTS is not None else 0
             elif M[i] in PUSED.get(mc, []): G = L
         X = max(0, L - G); late = X > 0; gr = L > 0 and X == 0; st = math.ceil(X / S['cutStep'])
-        dl = x['d'] - x['tr']; over = not c['nt'] and (dl > c['lm'] if c['lm'] > 1 else c['lm'] == 1 and dl > 100)   # долг сверх лимита из 1С
+        dl = x['d']; over = not c['nt'] and (dl > c['lm'] if c['lm'] > 1 else c['lm'] == 1 and dl > 100)   # долг сверх лимита из 1С
         stuck0 = x['o'][BR.index(S['stuckDays'])] >= S['minUsd']; red = stuck0 or late or over
         lateF[k][i] = bool(late)
         prob = S['probation'] and i > 0 and lateF[k][i - 1] and not red   # испытательный месяц
