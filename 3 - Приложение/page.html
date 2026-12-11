@@ -517,7 +517,7 @@ function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab && st.client < 0));
   const m = $('main');
   if (rules) m.innerHTML = rulesView();
-  else if (st.client >= 0) m.innerHTML = cardView(st.client);
+  else if (st.client >= 0) m.innerHTML = cardView(st.client, st.at === null || st.at === undefined ? NOW : st.at);
   else m.innerHTML = { today: todayView, list: listView, test: testView }[st.tab]();
   wire();
 }
@@ -655,22 +655,24 @@ function quietView() {
 function ptsTxt(k) { const l = limits(k);
   if (!l || l.P === null || l.P === undefined) return '';
   return ` Баллы поведения: <b>${l.P} из ${S.ptsCap}</b>.${l.can ? ' ' + esc(l.can.t) : ''}`; }
-function cardView(k) {
-  const c = CL[k], r = RES[k], i = NOW, v = V(c, i);
+function cardView(k, i = NOW) {
+  const c = CL[k], r = RES[k], v = V(c, i), past = i !== NOW;
   if (r.col[i] === null) return `<button id="back">← Назад</button><h2>${esc(c.n)}</h2><div class="card">Год ничего не покупал — балл не ставим.</div>`;
   const ht = c.ht, max = [WP() + (ht ? 0 : WT()), WE(), WG(), WR(), ht ? WT() : 0].map(w => w * 100 / ((WP() + WE() + WG() + WR() + WT()) || 1));
   const better = RES.filter(x => x.sc[i] !== null && x.sc[i] < r.sc[i]).length / (RES.filter(x => x.sc[i] !== null).length - 1 || 1);
-  const g6 = pctOf(v.x6, v.y6), f = FC[k], w = fpick(r.col[i], f), ad = ADV[k];
+  const H = +S.H, O = i + H, g6 = pctOf(v.x6, v.y6), f = past ? predict(table(i, H), r, i) : FC[k], w = fpick(r.col[i], f), ad = past ? advice(k, i) : ADV[k];   // на прошлую дату прогноз учится только на том, что было до неё
   const ago = j => j >= 0 && r.col[j] !== null ? `${badge(r.col[j], r.sc[j])} <span class="muted small">${mlab(j)}</span>` : '<span class="muted">не оценивался</span>';
   const txt = [
-    (v.a ? `Самая старая неоплаченная отгрузка ждёт оплаты <b>${v.a} дн.</b>${r.usual[i] !== null ? ` (обычно у клиента ${Math.round(r.usual[i])} дн.)` : ''}. Долг сегодня ${usd(c.d[i])}, старше 30 дней ${usd(c.o[i][0])}. За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`
-      : `Неоплаченных отгрузок нет (долг до $100 не считаем). За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`) + ' ' + termTxt(c) + ptsTxt(k),
+    (v.a ? `Самая старая неоплаченная отгрузка ждёт оплаты <b>${v.a} дн.</b>${r.usual[i] !== null ? ` (обычно у клиента ${Math.round(r.usual[i])} дн.)` : ''}. Долг ${past ? 'на эту дату' : 'сегодня'} ${usd(c.d[i])}, старше 30 дней ${usd(c.o[i][0])}. За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`
+      : `Неоплаченных отгрузок нет (долг до $100 не считаем). За 3 мес. купил на ${usd(v.s3)}, оплатил ${usd(v.p3)}.`) + ' ' + termTxt(c) + (past ? '' : ptsTxt(k)),
     !WE() ? '' : `Прибыль за последние 12 мес. <b>${usd(r.ep[i])}</b>: выручка минус себестоимость${v.ok ? ` минус откат снабженцу ${usd(v.ok)}` : ''} ${usd(v.gp * 12 / v.sp)}${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес., пересчитано на год)' : ''}, минус ${S.rate}% годовых на средний долг ${usd(v.ad)}. <b>${Math.round(r.pos[i])}-е место из ${r.n[i]}</b>.`,
     g6 === null ? (v.x6 > 0 ? 'Год назад в эти месяцы не покупал — новый клиент.' : 'Ни сейчас, ни год назад в эти 6 месяцев не покупал.') :
       `За 6 мес. ${vol(k, v.x6)} против ${vol(k, v.y6)} год назад — <b>${Math.round(g6)}%</b>.`,
     `Покупки в <b>${v.ac} мес. из ${v.sp}</b>${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес.)' : ''}.`,
     v.tr > TMIN ? `Не вернул тару: <b>${yash(v.tr)}</b>; самая старая не возвращается <b>${v.ta} дн.</b>` : 'Вся тара возвращена.'];
-  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button><button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Деловое письмо клиенту от менеджера на узбекском: условия (срок сейчас и новый, лимит, тара в штуках), благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word, узб.)</button><button id="letterT" title="Тот же текст письма клиенту (на узбекском) — в буфер обмена: вставить в Telegram или почту.">📋 Текст письма клиенту</button></div>
+  const out = past && O <= NOW ? (r.col[O] === null ? 'перестал покупать' : `${badge(r.col[O], r.sc[O])}`) : null;
+  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button>${past ? '<button id="atNow">Показать на сегодня</button>' : `<button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Деловое письмо клиенту от менеджера на узбекском: условия (срок сейчас и новый, лимит, тара в штуках), благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word, узб.)</button><button id="letterT" title="Тот же текст письма клиенту (на узбекском) — в буфер обмена: вставить в Telegram или почту.">📋 Текст письма клиенту</button>`}</div>
+  ${past ? `<div class="card warn" style="margin-top:12px">Карточка на <b>${mdate(i)}</b>: балл, цвет, долг и прогноз — какими они были тогда. Срок оплаты и лимит — из 1С на сегодня.${out ? ` Через ${H} мес. (${mdate(O)}) клиент стал: ${out}.` : ''}${r.col[NOW] !== null ? ` Сегодня: ${badge(r.col[NOW], r.sc[NOW])}.` : ''}</div>` : ''}
   <div style="display:flex;gap:18px;align-items:center;margin:14px 0 4px;flex-wrap:wrap"><div>${badge(r.col[i], r.sc[i], 1)}</div>
     <div><h1>${esc(c.n)}</h1><div class="sub">${esc(c.m || 'менеджер не указан')} · данные на ${mdate(i)}</div></div></div>
   ${r.over[i] && !r.late[i] && !r.stuck[i] ? `<div class="card warn">${c.lm === 1 ? 'В 1С у клиента только предоплата' : 'Лимит долга в 1С — ' + usd(c.lm)}, а долг ${usd(v.d)}. Поэтому клиент красный (без этого правила балл был бы ${bal(r.raw[i])}).</div>` : ''}
@@ -681,16 +683,16 @@ function cardView(k) {
   <div class="big3">
     <div class="card"><div class="sub">С самим собой</div>3 мес. назад: ${ago(i - 3)}<br>Год назад: ${ago(i - 12)}</div>
     <div class="card"><div class="sub">С другими клиентами</div>Балл лучше, чем у <b>${pc(better)}</b> клиентов.${WE() ? `<br>По прибыли — <b>${Math.round(r.pos[i])}-е место</b> из ${r.n[i]}.` : ''}</div>
-    <div class="card"><div class="sub">Что делать</div>${esc(ad.t)}</div>
+    <div class="card"><div class="sub">${past ? 'Что надо было делать' : 'Что делать'}</div>${esc(ad.t)}</div>
   </div>
   <h2>Из чего балл</h2><div class="card"><div class="parts">` +
     PARTS.map((p, j) => r.pt[i][j] === null ? '' : `<div><b>${p}</b></div><div><div class="meter"><b style="width:${100 * r.pt[i][j] / max[j]}%"></b></div><span class="small">${nf(r.pt[i][j])} из ${nf(max[j])}</span></div><div class="small">${txt[j]}</div>`).join('') +
     `</div></div>
   <h2>Сигнал «пошёл не туда»</h2><div class="card">${r.sig[i].length ? '<span class="bad">Есть:</span> ' + esc(r.sig[i].join('; ')) + '.' : '<span class="ok">Нет.</span> Оплата, покупки и балл идут как обычно.'}</div>
-  <h2>Прогноз на ${S.H} мес.</h2><div class="card">${f ? `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px">${fcMark(r.col[i], f, 1)}
+  <h2>Прогноз на ${S.H} мес.${past ? ' — каким он был ' + mdate(i) : ''}</h2><div class="card">${f ? `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:12px">${fcMark(r.col[i], f, 1)}
     <span><b>${fsay(r.col[i], w)[0].toUpperCase() + fsay(r.col[i], w).slice(1)}.</b> Похожих случаев в истории — ${f.n}, так было в ${Math.round(w.p * f.n)} из них.</span></div>` + fbar(f.p) +
     `<div class="sub" style="margin-top:6px">Похожие — ${similar(f)}.</div>` : 'Мало данных.'}</div>
-  <h2>Как менялся балл</h2><div class="card">${chart(k)}<div class="sub">Наведите на точку — покажет месяц и баллы. Цвет точки — цвет клиента в тот месяц.</div></div>
+  <h2>Как менялся балл</h2><div class="card">${chart(k, i)}<div class="sub">${past ? 'Большая точка — ' + mdate(i) + '. ' : ''}Наведите на точку — покажет месяц и баллы. Цвет точки — цвет клиента в тот месяц.</div></div>
   <details class="card"><summary>Все месяцы таблицей</summary><table><tr><th>Месяц</th><th>Цвет</th>${PARTS.filter((p, j) => (j < 4 || ht) && (j !== 1 || WE())).map(p => `<th class="n">${p}</th>`).join('')}<th class="n">Ждёт оплаты, дн.</th><th class="n">Долг</th><th>Сигнал</th></tr>` +
     M.map((m, j) => j).filter(j => r.col[j] !== null).reverse().map(j => `<tr><td>${mlab(j)}</td><td>${badge(r.col[j], r.sc[j])}</td>${r.pt[j].filter((x, q) => (q < 4 || ht) && (q !== 1 || WE())).map(x => `<td class="n">${nf(x)}</td>`).join('')}
       <td class="n">${c.a[j]}</td><td class="n">${dbt(c.d[j])}</td><td class="small">${esc(r.sig[j].join('; '))}</td></tr>`).join('') + '</table></details>';
@@ -708,7 +710,7 @@ function fbar(p) {
   return `<div class="seg" role="img" aria-label="${order.map(c => COLW[c] + ' ' + pc(p[c])).join(', ')}">` + order.map(c => `<span class="${CLS[c]}" style="flex:${p[c]}" title="${COLW[c]}: ${pc(p[c])}">${p[c] >= 0.1 ? GL[c] + ' ' + pc(p[c]) : ''}</span>`).join('') +
     `</div><div class="leg">${order.map(c => `<span><i class="${CLS[c]}"></i>${COLW[c]}${p[c] < 0.1 ? ' ' + pc(p[c]) : ''}</span>`).join('')}</div>`;
 }
-function chart(k) {
+function chart(k, at = NOW) {
   const r = RES[k], W = 900, H = 250, l = 34, rt = 78, t = 10, b = 26, pw = W - l - rt, ph = H - t - b;
   const x = i => l + i * pw / Math.max(1, N - 1), y = v => t + ph * (1 - v / 100);
   let s = `<svg viewBox="0 0 ${W} ${H}" class="ch" id="ch" data-k="${k}" role="img" aria-label="Балл клиента по месяцам">`;
@@ -719,7 +721,7 @@ function chart(k) {
   let d = '', pen = false;
   for (let i = 0; i < N; i++) { if (r.sc[i] === null) { pen = false; continue; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(r.sc[i]).toFixed(1); pen = true; }
   s += `<path d="${d}" class="ln"/>`;
-  for (let i = 0; i < N; i++) if (r.sc[i] !== null) s += `<circle cx="${x(i)}" cy="${y(r.sc[i])}" r="${i === NOW ? 6 : 4}" class="dot ${CLS[r.col[i]]}"/>`;
+  for (let i = 0; i < N; i++) if (r.sc[i] !== null) s += `<circle cx="${x(i)}" cy="${y(r.sc[i])}" r="${i === at ? 6 : 4}" class="dot ${CLS[r.col[i]]}"/>`;
   return s + `<line id="xh" class="xh" y1="${t}" y2="${t + ph}" visibility="hidden"/><rect id="hit" x="${l - 6}" y="${t}" width="${pw + 12}" height="${ph}" fill="transparent"/></svg>`;
 }
 
@@ -1007,7 +1009,8 @@ function rulesView() {
 }
 
 /* ----- кнопки и события ----- */
-function openClient(k) { st.from = st.client >= 0 ? st.from : st.tab; st.client = +k; render(); window.scrollTo(0, 0); }
+function openClient(k) { if (st.client < 0) st.at = st.tab === 'test' && st.testT !== null && RES[+k].col[st.testT] !== null ? st.testT : null;   // из «Проверки прогноза» — карточка на ту дату
+  st.from = st.client >= 0 ? st.from : st.tab; st.client = +k; render(); window.scrollTo(0, 0); }
 function wire() {
   document.querySelectorAll('[data-k]').forEach(e => {
     if (e.id === 'ch') return;
@@ -1024,7 +1027,8 @@ function wire() {
   if ($('letter')) $('letter').onclick = () => letter(st.client);
   if ($('letterC')) $('letterC').onclick = () => letterClient(st.client);
   if ($('letterT')) $('letterT').onclick = () => { letterClient(st.client, 1); $('letterT').textContent = '✓ Текст скопирован'; };
-  if ($('back')) $('back').onclick = () => { st.client = -1; st.tab = st.from; render(); };
+  if ($('back')) $('back').onclick = () => { st.client = -1; st.at = null; st.tab = st.from; render(); };
+  if ($('atNow')) $('atNow').onclick = () => { st.at = null; render(); };
   if ($('testT')) $('testT').onchange = e => { st.testT = +e.target.value; render(); };
   if ($('reset')) $('reset').onclick = () => { S = Object.assign({}, DEF); save(); };
   if ($('home')) $('home').onclick = goHome;
