@@ -16,8 +16,7 @@ for tday in ('', '1'):   # обычный понедельник и понеде
     for x in P['rows']:
         T0 = x['tm'] or sim.S['baseDays']
         nT, nL, tw, lw = sim.limits({'nt': x['nt']}, x['tm'], x['lm'], x['a'], x['D'], x['U'], x['one'], x['col'], x['sig'], d, x['s3'],
-                                    tuple(x['g']) if x['g'] else None, grace=x['grace'], loyal=x['loyal'], G=x['G'], nc=x['nc'], back=x['back'])
-        if P['base'] and not x['nt'] and nT > T0: nT = T0     # базовый срок — максимум (в прогоне это делает вызывающий код)
+                                    tuple(x['g']) if x['g'] else None, grace=x['grace'], loyal=x['loyal'], G=x['G'], nc=x['nc'], back=x['back'], T1=x['T1'] if P['base'] else None, pen=x['pen'])
         if (nT, nL) != (x['nT'], x['nL']): bad.append((x, nT, nL, tw, lw))
     print('cases', len(P['rows']), 'differences', len(bad))
     for x, nT, nL, tw, lw in bad[:15]: print(' page', x['nT'], x['nL'], '| replay', nT, nL, '|', tw, '|', lw, '|', {k: x[k] for k in ('tm', 'lm', 'a', 'D', 'col', 'G', 'grace', 'nc')})

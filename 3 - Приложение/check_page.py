@@ -24,6 +24,18 @@ lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 def v(c, i): return {f: c[f][i] for f in FL}
 sc = [[None] * N for _ in CL]; col = [[None] * N for _ in CL]; sig = [[None] * N for _ in CL]
 lateF = [[False] * N for _ in CL]   # опоздал по сроку на конец месяца
+import calendar, datetime as _dt
+def day_of(i):   # конец месяца i; последний месяц — день данных
+    if i == N - 1: return _dt.date.fromisoformat(D['asof'][:10])
+    y, mo = int(M[i][:4]), int(M[i][5:7]); return _dt.date(y, mo, calendar.monthrange(y, mo)[1])
+def term_on(c, a, i):
+    """Срок, по которому судим: июньский, а после решения отдела продаж (c['th'] — [дата, срок]) — тот, что действовал в день отгрузки. Не задан — 30 дн."""
+    t = c['tm']
+    if c.get('th'):
+        ship = (day_of(i) - _dt.timedelta(days=a or 0)).isoformat()
+        for d, x in c['th']:
+            if d <= ship: t = x
+    return t or S['baseDays']
 _pu = re.search(r'^const PUSED = (.*?);[ \t]*//', h, re.M); PUSED = (json.loads(_pu.group(1)) if _pu else None) or {}   # месяцы, когда баллов поведения хватило на опоздание
 def _const(name):
     m_ = re.search(r'^const ' + name + r' = (.*?);[ \t]*//', h, re.M); return json.loads(m_.group(1)) if m_ else None
@@ -50,7 +62,7 @@ for i in range(N):
         raw = (pay + prof + grow + reg + tara) * 100 / (S['wP'] + wE + S['wG'] + S['wR'] + S['wT'])
         c = CL[k]; mc = c.get('mc') or ''
         # Опоздание: срок не задан — 30 дн.; L — дней сверх срока; G — дней защиты баллами поведения; X — дней без защиты
-        L = 0 if c['nt'] else max(0, x['a'] - (c['tm'] or S['baseDays']) - S['termPlus']); G = 0
+        L = 0 if c['nt'] else max(0, x['a'] - term_on(c, x['a'], i) - S['termPlus']); G = 0
         if L and c['lm'] != 1 and mc:
             if i == N - 1: G = (PTS.get(mc, 0) + PGR.get(mc, 0)) if PTS is not None else 0
             elif M[i] in PUSED.get(mc, []): G = L

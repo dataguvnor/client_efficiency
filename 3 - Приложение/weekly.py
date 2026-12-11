@@ -174,7 +174,7 @@ def t_change(l):
     if l['pre']: return 'предоплата — оставляем'
     if not l['T']: return f"внести {l['nT']} дн." if l['nT'] else 'только предоплата'
     d = l['nT'] - l['T']
-    return 'без изменений' if not d else (f'короче на {-d} дн.' if l['nT'] else 'только предоплата') if d < 0 else f'длиннее на {d} дн.'
+    return 'без изменений' if not d else (f'короче на {-d} дн.' if l['nT'] else 'только предоплата') if d < 0 else f'вернуть {l["nT"]} дн. (длиннее на {d})'
 def l_change(l):
     if l['lDone']: return '✓ внесено'
     if l.get('back'): return f"вернуть на кредит: {usd(l['nL'])}"
@@ -191,9 +191,9 @@ def limits_wb():
     w['A1'] = f'Новые сроки оплаты и лимиты долга — внести в карточки 1С (неделя с {MON.day} {RUG[MON.month - 1]} {MON.year})'
     w['A1'].font = Font(size=14, bold=True, color='1F3A5F')
     head = ['Код карточки 1С', 'Карточка 1С', 'Группа 1С (если срок/лимит на группе)', 'Менеджер', 'Цвет',
-            'Срок сейчас, дн.', 'НОВЫЙ СРОК, дн.', 'Почему такой срок', 'Срок: что меняем',
+            'Срок-база, дн. (июнь 2026 или новый срок от отдела продаж)', 'Срок сейчас в 1С, дн.', 'НОВЫЙ СРОК, дн.', 'Почему такой срок', 'Срок: что меняем',
             'Лимит сейчас', 'НОВЫЙ ЛИМИТ', 'Почему такой лимит', 'Лимит: что меняем', 'Баллы поведения (0–20): 1 балл = 1 день на оплату при опоздании']
-    widths = [12, 32, 18, 18, 12, 10, 10, 44, 16, 13, 16, 44, 18, 44]
+    widths = [12, 32, 18, 18, 12, 13, 10, 10, 44, 16, 13, 16, 44, 18, 44]
     for j, (h, wd) in enumerate(zip(head, widths), 1):
         c = w.cell(2, j, h); c.fill = HEAD; c.font = Font(color='FFFFFF', bold=True); c.alignment = MID; c.border = BOX
         w.column_dimensions[get_column_letter(j)].width = wd
@@ -205,19 +205,19 @@ def limits_wb():
         l = x['lim']; rr = 3 + n; tc, lc = t_change(l), l_change(l)
         newL = 1 if (l['pre'] and not l.get('back')) or l['nL'] == 1 else l['nL'] if l['nL'] is not None else '—'
         vals = [x['mc'], x['mcn'], x['grp'] or '', x['m'] or '—', f"{GL[x['col']]} {COLW[x['col']]}",
-                term_now(l), 0 if l['pre'] and not l.get('back') else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc,
+                l.get('TB') or 'не задан', term_now(l), 0 if l['pre'] and not l.get('back') else l['nT'], l['tw'], tc, lim_now(l), newL, l['lw'], lc,
                 '' if l.get('P') is None else f"{l['P']}. {l['can']['t']}" if l.get('can') else l['P']]
         for j, v in enumerate(vals, 1):
-            c = w.cell(rr, j, v); c.border = BOX; c.alignment = MID if j in (1, 5, 6, 7) else WRAP
-            if j in (10, 11) and isinstance(v, (int, float)): c.number_format = '"$"#,##0'
+            c = w.cell(rr, j, v); c.border = BOX; c.alignment = MID if j in (1, 5, 6, 7, 8) else WRAP
+            if j in (11, 12) and isinstance(v, (int, float)): c.number_format = '"$"#,##0'
             if n % 2: c.fill = BAND
         w.cell(rr, 5).fill = F[x['col']]
-        for j in (7, 11): w.cell(rr, j).font = Font(bold=True, size=12)
-        if newL == 1: w.cell(rr, 11).number_format = '0" (предоплата)"'
-        for j, t in ((9, tc), (13, lc)):
+        for j in (8, 12): w.cell(rr, j).font = Font(bold=True, size=12)
+        if newL == 1: w.cell(rr, 12).number_format = '0" (предоплата)"'
+        for j, t in ((10, tc), (14, lc)):
             f = tone(t)
             if f: w.cell(rr, j).font = f
-    w.auto_filter.ref = f'A2:N{2 + len(sel)}'; w.sheet_view.zoomScale = 90
+    w.auto_filter.ref = f'A2:O{2 + len(sel)}'; w.sheet_view.zoomScale = 90
     return wb, len(sel)
 
 LNAME = f'Новые сроки и лимиты для 1С — {MON}.xlsx'

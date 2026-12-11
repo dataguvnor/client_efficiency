@@ -42,6 +42,11 @@ for c in cards:                                 # «(Давальческий)»
     if base != cards[c]['Имя'].strip() and base in plain: unit_of[c] = plain[base]
     if cards[c]['Имя'].startswith('Olami Kandilho'): unit_of[c] = 'Olami Kandilho (Таджикистан)'
 internal = {c for c, r in cards.items() if r['ТипК'] == 'Внутренний'}
+# Этих клиентов программа не трогает совсем (решение 11.12.2026): нет ни балла, ни цвета, ни срока, ни лимита, в списках их нет.
+# Coca-Cola (все юрлица и «Таджикистан (Coca Cola)»), Pepsi (International Beverages Tashkent), Hydrolife, PET AGRO OIL, PUREMILKY WORKS.
+# SAM PLAST KZ в 1С и так «Внутренний». Считаем их как внутренние компании: в расчёт и в места среди клиентов не попадают.
+HANDS_OFF = set(MANUAL['Coca-Cola (все юрлица)'] + MANUAL['International Beverages Tashkent (Pepsi)'] + MANUAL['Hydrolife (все карточки)']) | {'000000285', '000001035', '000000899'}
+internal |= HANDS_OFF & set(cards)
 # карточки тары: ящики, которые клиент должен вернуть («(Тара)», «Тара» в конце имени; у Coca-Cola — COCA COLA (Ургенч))
 TARA = {c for c in cards if re.search(r'(\(Тара\)|Тара)\s*$', cards[c]['Имя'].strip(), flags=re.I)} | {'000000220'}
 # срок оплаты и лимит из карточки 1С (правило группы главнее карточки); у кого не проверяем срок
@@ -142,6 +147,27 @@ FIELDS = ['a', 'd', 'o', 'gp', 'ad', 'rv', 'x6', 'y6', 'x3', 'y3', 'ac', 'sp', '
 _bt = os.path.join(DATA, 'base_terms.json')
 if not os.path.exists(_bt): print('WARNING: data/base_terms.json not found - terms are taken from 1C today, not June 2026; copy the file before behaviour points are used')
 BASE_T = json.load(open(_bt, encoding='utf-8')) if os.path.exists(_bt) else None
+# Журнал сроков (data/live/term_hist.json, решение 11.12.2026). До 11.12.2026 клиента судим по сроку на июнь 2026. Дальше — по сроку,
+# который отдел продаж поставил в карточке 1С ПОСЛЕ этой даты: th — такие изменения [дата, срок] по главной карточке; отгрузку судим
+# по сроку, действовавшему в день отгрузки. Срок, который программа сама предложила как наказание за опоздание (он стоит в предложении
+# недели и ниже срока-базы), новым условием не считаем: pen — «в 1С сейчас стоит наше урезание» (оплатил — предлагаем вернуть базу).
+_thf = os.path.join(LIVE, 'term_hist.json')
+TH = json.load(open(_thf, encoding='utf-8')) if os.path.exists(_thf) else dict(start=str(ASOF.date()), last={}, th={}, pen={})
+_wkd = os.path.join(LIVE, 'weeks'); WKN = collections.defaultdict(set)
+for _f in sorted(x for x in (os.listdir(_wkd) if os.path.isdir(_wkd) else []) if x.endswith('.json') and len(x) == 15)[-2:]:   # предложения этой и прошлой недели
+    for _mc, _w in json.load(open(os.path.join(_wkd, _f), encoding='utf-8')).items():
+        if _w.get('nT') is not None and _w['nT'] < (_w.get('T') or 30): WKN[_mc].add(int(_w['nT']))   # только урезания: новый срок ниже того, что стоял в 1С
+def term_journal(mc, base, now1):
+    """base — срок на июнь 2026 (или срок группы), now1 — срок в 1С сегодня. Возвращает (изменения отдела продаж, наше урезание в 1С или None)."""
+    cur = TH['th'][mc][-1][1] if TH['th'].get(mc) else base
+    prev = TH['last'].get(mc)
+    if prev is None: TH['last'][mc] = now1                     # первый раз видим карточку: что стоит в 1С — точка отсчёта, не решение
+    elif now1 != prev:
+        TH['last'][mc] = now1
+        if now1 == cur: TH['pen'].pop(mc, None)                # вернули срок-базу
+        elif now1 in WKN.get(mc, ()) and now1 < (cur or 30): TH['pen'][mc] = now1   # внесли урезание из нашего Excel
+        else: TH['th'].setdefault(mc, []).append([str(ASOF.date()), now1]); TH['pen'].pop(mc, None)   # решение отдела продаж
+    return TH['th'].get(mc, []), TH['pen'].get(mc)
 clients, quiet = [], []
 for u in sorted(set(um.index.get_level_values(0))):
     g = um.loc[u].reindex(MONTHS).fillna(0)
@@ -156,6 +182,10 @@ for u in sorted(set(um.index.get_level_values(0))):
     tm1 = tm                                      # срок в 1С сегодня
     if BASE_T and mc and not grp and mc in BASE_T['terms'] and BASE_T['terms'][mc]['t'] is not None: tm = int(BASE_T['terms'][mc]['t'])
     c = dict(n=u, m=manager(u), t=int(tonnes), tm=tm, tm1=tm1, lm=lm, ht=int(any(x in TARA for x in unit_cards[u])), mc=mc or '', mcn=(cards[mc]['Имя'].strip() if mc else ''), grp=grp, nt=int(any(x in NO_TERM for x in unit_cards[u])), **{f: [] for f in FIELDS})
+    if mc and not c['nt']:
+        _th, _pn = term_journal(mc, tm, tm1)
+        if _th: c['th'] = _th
+        if _pn is not None: c['pn'] = _pn
     for i in range(EV, L + 1):
         S = B if i == L else A
         rev12 = S['Выручка'][i - 11:i + 1].sum()
@@ -211,6 +241,7 @@ older_days = sorted(p for p in glob.glob(os.path.join(DAYS, '*.json')) if os.pat
 for p in older_days[:-90]: os.remove(p)            # храним 90 дней
 
 # ---------- 6. Страница ----------
+_tmp = _thf + '.tmp'; json.dump(TH, open(_tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(_tmp, _thf)
 data = dict(asof=META['asof'], base=BASE_T['label'] if BASE_T else None, months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
             clients=clients, quiet=quiet, built=dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))
 js = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')

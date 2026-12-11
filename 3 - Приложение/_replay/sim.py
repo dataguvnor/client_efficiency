@@ -18,7 +18,7 @@ html = open(os.path.join(SC, 'Профиль клиентов.html'), encoding='
 D = json.loads(re.search(r'^const DATA = (.*?);\s*$', html, re.M).group(1))
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 S = dict(wP=35, wE=0, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1, cutStep=10, capStep=10, capMin=9, loyalM=12, loyalUp=10, ptsCap=20)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1, cutStep=10, capStep=10, capMin=9, loyalM=12, loyalUp=10, ptsCap=20, newM=6, newUsd=100000)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 r100 = lambda x: math.floor(x / 1000 + 0.5) * 1000 if x >= 10000 else math.floor(x / 100 + 0.5) * 100   # как Math.round на странице: ровно половина — вверх (round() в Python округлил бы $450 до $400)
 up100 = lambda x: math.ceil(x / 1000) * 1000 if x >= 10000 else math.ceil(x / 100) * 100
@@ -131,7 +131,7 @@ def colour_b(s, severe, prev):
     elif prev == 0: g += b; r_ += b
     return 0 if severe else (2 if s >= g else 1 if s >= r_ else 0)
 
-def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loyal=False, G=0, nc=None, back=None):   # G — дней защиты баллами; nc — новый/вернувшийся клиент: dict(el, rs, rn, s3m)
+def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loyal=False, G=0, nc=None, back=None, T1=None, pen=False):   # T1 — срок в 1С сейчас (в прогоне его нет: предложение вносится сразу); pen — в 1С стоит наше урезание   # G — дней защиты баллами; nc — новый/вернувшийся клиент: dict(el, rs, rn, s3m)
     """Сегодняшнее правило страницы (limits): T и cur — что «стоит в 1С» в прогоне. Возвращает и причины."""
     D_ = Dd if Dd > 100 else 0; pre = cur == 1; T0 = T or S['baseDays']
     ref0 = cur if cur > 1 else r100(U * T0 / 30)
@@ -143,6 +143,14 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
     if c['nt']: nT = T; tw = 'срок не проверяем'
     elif pre and back is not None: nT = T0; tw = 'на предоплате купил три месяца подряд, долга нет — возвращаем на кредит'
     elif pre: nT = 0; tw = 'только предоплата'
+    elif T1 is not None:   # как на странице с базовым сроком: в 1С оставляем что стоит; меняем, только если срок не задан, урезаем или возвращаем после оплаты
+        keep = T1 if T1 > 0 else T0
+        if grace: nT = keep; tw = 'опаздывает, но есть баллы поведения — срок не трогаем'
+        elif a > T0:
+            stn = max(1, math.ceil(max(0, a - T0 - G) / S['cutStep'])); cutT = max(0, T0 * (100 - S['cut'] * stn) // 100)
+            nT = min(cutT, T1) if T1 > 0 else cutT; tw = 'опаздывает: урезаем от срока-базы; в 1С меньше — оставляем'
+        elif pen and 0 < T1 < T0: nT = T0; tw = 'опоздание оплачено — возвращаем срок-базу'
+        else: nT = keep; tw = 'в 1С оставляем как есть'
     elif grace: tw = f'опаздывает на {a - T0} дн., но есть баллы поведения — дни на оплату; срок не урезаем'
     elif a > T0:
         stn = max(1, math.ceil(max(0, a - T0 - G) / S['cutStep'])); nT = max(0, T0 * (100 - S['cut'] * stn) // 100)
@@ -158,7 +166,7 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
     if c['nt']: lw = 'лимит не проверяем'
     elif pre and back is not None: nL = max(100, r100(back)); lw = 'возврат на кредит: лимит — средние покупки в месяц за 3 месяца'
     elif pre or nT == 0: nL = 1; lw = 'только предоплата'
-    elif g is not None and (first_mon(d) if cur > 1 else (U >= 1 and not (nc and nc['rs'] < 12))):
+    elif g is not None and (first_mon(d) if cur > 1 else (U >= 1 and not (nc and nc['rs'] < 12 and not nc.get('reg')))):
         # как на странице: заданный лимит — раз в месяц (неделя 1-го числа); не заданный в 1С — в любой понедельник, если клиент покупал за полгода или был долг в 2025 г.
         gg, Dly, ty, ly = g                              # средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше одной обычной закупки
         t0 = max(r100(Dly * (1 + gg / 2)), one, 100); nL = r100(t0 * (1 + S['loyalUp'] / 100)) if loyal else t0
@@ -168,8 +176,8 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
         if raise_blocked: nL = cur; lw = 'опаздывает или долг больше лимита — лимит не повышаем'
     elif cur > 1: lw = 'лимит меняется раз в месяц, в неделю 1-го числа' if g is not None else 'новый клиент (меньше года) — не меняем'
     elif U < 1: nL = 1; lw = 'лимита нет, за полгода не покупал — только предоплата, пока не купит три месяца подряд'
-    elif nc and nc['rs'] < 12 and not nc['el']: nL = 1; lw = f"новый или вернувшийся клиент: кредит после трёх месяцев покупок подряд (сейчас {nc['rn']}) — пока предоплата"
-    elif nc and nc['rs'] < 12: nL = max(100, r100(nc['s3m'])); lw = 'новый или вернувшийся клиент, три месяца подряд есть: первый лимит — средние покупки в месяц за 3 месяца'
+    elif nc and nc['rs'] < 12 and not nc.get('reg') and not nc['el']: nL = 1; lw = f"новый или вернувшийся клиент: кредит после трёх месяцев покупок подряд (сейчас {nc['rn']}) — пока предоплата"
+    elif nc and nc['rs'] < 12 and not nc.get('reg'): nL = max(100, r100(nc['s3m'])); lw = 'новый или вернувшийся клиент, три месяца подряд есть: первый лимит — средние покупки в месяц за 3 месяца'
     else: nL = max(100, one, r100(U)); lw = f'в 1С не задан, прошлогодней базы нет: покупки ${U:,.0f}/мес, не меньше одной обычной закупки'
     return nT, nL, tw, lw
 
@@ -528,7 +536,7 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
                 loyal_d = DAY_POINTS and st['col'] == 2 and all(me_col.get(j) == 2 for j in range(ip - S['loyalM'] + 1, ip + 1))   # зелёный 12 концов месяцев подряд и сейчас
                 T, cur, tw, lw = limits(c, (Tcap if Tcap is not None else T), cur, st['a'],   # срок каждую неделю считаем от июньского (не накапливаем урезание), как на странице
                                            st['D'], U, one, st['col'], st['sig'], d, s3w, gw, grace=grace_d, loyal=loyal_d, G=gused if pa and DAY_POINTS else 0,
-                                          nc=dict(el=c['el'][ip] or 0, rs=c['rs'][ip] if c['rs'][ip] is not None else 99, rn=c['rn'][ip] or 0, s3m=sales_window(d - dt.timedelta(1), 91) / 3) if 'el' in c else None, back=back_d)
+                                          nc=dict(el=c['el'][ip] or 0, rs=c['rs'][ip] if c['rs'][ip] is not None else 99, rn=c['rn'][ip] or 0, s3m=sales_window(d - dt.timedelta(1), 91) / 3, reg=(c['ac'][ip] or 0) >= S['newM'] or (c['rv'][ip] or 0) >= S['newUsd']) if 'el' in c else None, back=back_d)
                 if Tcap is not None and T > Tcap: T = Tcap; tw = f'срок {Tcap} дн. — максимум (как в июне 2026), выше не поднимаем'
                 binfo = {}
                 end = d - dt.timedelta(1)
