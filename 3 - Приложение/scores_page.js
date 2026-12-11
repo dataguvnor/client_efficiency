@@ -28,8 +28,9 @@ const inputs = (o, k, i) => {              // числа, из которых п
   return [c.a[i], Math.round(c.d[i]), Math.round(c.tr[i] || 0), c.ta[i] || 0, r2(c.x6[i]), r2(c.y6[i]), c.ac[i], c.sp[i], Math.round((c.o[i] || [])[o.BR.indexOf(180)] || 0)];
 };
 const A = run(DATA, 0), B = run(DATA, 1), N = A.N, S = A.S;
-const sum = v => v.S.wP + (+v.S.useProfit ? v.S.wE : 0) + v.S.wG + v.S.wR + v.S.wT;
-const mx = v => { const s = sum(v), e = +v.S.useProfit ? v.S.wE : 0; return { ht: [v.S.wP, e, v.S.wG, v.S.wR, v.S.wT].map(w => r1(w * 100 / s)), no: [v.S.wP + v.S.wT, e, v.S.wG, v.S.wR, 0].map(w => r1(w * 100 / s)) }; };
+const wt = v => +v.S.useProfit ? [v.S.wP, v.S.wE, v.S.wG, v.S.wR, v.S.wT] : [v.S.wP0, 0, v.S.wG0, v.S.wR0, v.S.wT0];   // веса частей: свой набор без прибыли, как на странице
+const sum = v => wt(v).reduce((a, b) => a + b, 0);
+const mx = v => { const s = sum(v), [p, e, g, r, t] = wt(v); return { ht: [p, e, g, r, t].map(w => r1(w * 100 / s)), no: [p + t, e, g, r, 0].map(w => r1(w * 100 / s)) }; };
 const out = { asof: DATA.asof, months: A.M, partial: !!DATA.partial, days: [], dayAsof: [],
   S: { green: S.green, red: S.red, buf: S.buf, payFull: S.payFull, payZero: S.payZero, gFull: S.gFull, gZero: S.gZero, stuckDays: S.stuckDays, minUsd: S.minUsd,
        taraFull: S.taraFull, taraZero: S.taraZero, ptsMin: S.ptsMin, ptsAdd: S.ptsAdd, ptsCap: S.ptsCap, probation: +S.probation ? 1 : 0, cutStep: S.cutStep, capStep: S.capStep, capMin: S.capMin, baseDays: S.baseDays },

@@ -14,10 +14,11 @@ print(r.stdout.strip())
 h = io.open(page, encoding='utf-8').read()
 D = json.loads(re.search(r'const DATA = (.*?);\n', h, re.S).group(1))
 J = json.load(io.open(js_out, encoding='utf-8'))
-S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
+S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, wP0=50, wG0=28.6, wR0=14.3, wT0=7.1, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
          stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0, probation=1, baseDays=30, cutStep=10, capStep=10, capMin=9)
 if PROFIT: S['useProfit'] = 1
-wE = S['wE'] if S['useProfit'] else 0   # прибыль выключена — её вес 0, остальное растягиваем до 100
+wE = S['wE'] if S['useProfit'] else 0   # прибыль выключена — её вес 0
+# без прибыли на пульте стоят 50 · 28,6 · 14,3 · 7,1 (wP0…) — это округлённые доли 35 : 20 : 10 : 5; страница со стандартными числами считает по точным долям, поэтому здесь те же wP, wG, wR, wT
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 def v(c, i): return {f: c[f][i] for f in FL}
