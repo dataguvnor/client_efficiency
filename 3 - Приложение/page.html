@@ -79,7 +79,7 @@ td .who{min-width:200px}th.n{width:130px}.wm{display:inline-block;vertical-align
     <span class="b y"><i>!</i>жёлтый</span> — нужно внимание, <span class="b r"><i>✕</i>красный</span> — плохо.<span id="howto"> Как считается и где поменять числа — «⚙ Правила и настройки» справа вверху.</span></div>
   <div class="sub" id="src"></div>
 </div><div class="hb" id="hb"><button id="histBtn" title="Балл каждого клиента по дням, месяцам и годам: без прибыли и с прибылью, баллы поведения; нажатие на ячейку — из чего сложился балл и что изменилось">📅 Баллы по дням, месяцам и годам</button><button id="xlBtn" title="Главные карточки 1С: срок и лимит сейчас → новые и почему. Предложение недели; уже внесённое — «✓ внесено»">⬇ Скачать Excel</button><button id="rulesBtn">⚙ Правила и настройки</button><button id="theme" title="Светлый / тёмный фон"></button></div></header>
-<div class="tabs" id="tabs"><button data-t="today">Сегодня</button><button data-t="list">Все клиенты</button><button data-t="test">Проверка прогноза</button></div>
+<div class="tabs" id="tabs"><button data-t="today">Сегодня</button><button data-t="list">Все клиенты</button><button data-t="test">Проверка прогноза</button><button data-t="hist">📅 История</button></div>
 <main id="main"></main>
 </div>
 <div id="tip"></div>
@@ -99,6 +99,76 @@ if (!DATA) {
     'Она обновляется из 1С каждый день в 06:00.</p><p style="font-size:18px"><a href="../Профиль клиентов.html">Открыть «Профиль клиентов.html»</a></p></div>';
   throw new Error('page.html — заготовка без данных. Откройте «Профиль клиентов.html» в главной папке.');
 }
+
+/* ===== История (14.12.2026): страница на любой день с января 2024. Адрес «…html#at=2025-03-15».
+   Числа клиентов на конец этого дня считаем здесь, так же как score.py считает «сегодня»: долг — остаток на конец прошлого месяца
+   плюс движения счёта 4000 по дням; «ждёт оплаты» — FIFO по отгрузкам; окна 12 / 6 / 3 мес. кончаются этим днём, неполный месяц
+   делим по доле отгрузок до этого дня (оплаты — по календарю). Дальше страница работает как обычно: NOW — этот день. ===== */
+const ASOF0 = DATA.asof;   // настоящая дата данных (в режиме «История» DATA.asof — выбранный день)
+const AT = (() => { try { const m = /^#at=(\d{4}-\d\d-\d\d)$/.exec(location.hash || ''); return m && DATA.hx && m[1] >= '2024-01-01' && m[1] < ASOF0.slice(0, 10) ? m[1] : null; } catch (e) { return null; } })();
+function atDay(D, day) {
+  const pr = x => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; };   // округление как в Python (до чётного)
+  const r2 = x => pr(x * 100) / 100, r4 = x => pr(x * 1e4) / 1e4;
+  const y = +day.slice(0, 4), mo = +day.slice(5, 7), dd = +day.slice(8, 10);
+  const i = (y - +D.m0.slice(0, 4)) * 12 + mo - +D.m0.slice(5, 7), j = i - D.ev;   // месяц дня: в полном ряду (с янв. 2023) и на странице
+  const nd = new Date(Date.UTC(y, mo, 0)).getUTCDate(), full = dd === nd, f = dd / nd;
+  const off = s => Math.round((Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) - Date.UTC(2023, 9, 1)) / 864e5);
+  const end = off(day), beg = end - dd + 1, cur = i === (+ASOF0.slice(0, 4) - +D.m0.slice(0, 4)) * 12 + +ASOF0.slice(5, 7) - +D.m0.slice(5, 7);
+  const fP = cur ? dd / +ASOF0.slice(8, 10) : f;   // оплаты неполного месяца — по календарю (в текущем месяце в ряду только дни по сегодня)
+  const BK = D.breaks, closed = full && !(cur && D.partial);
+  const sum = (a, p, q) => { let s = 0; for (let t = p; t <= q; t++) s += a[t] || 0; return s; };
+  function aging(ship, debt) {   // как aging() в score.py
+    const older = BK.map(() => 0);
+    if (debt <= 100) return [0, older];
+    const tol = Math.min(100, 0.01 * debt); let left = debt, oldest = end;
+    for (let q = ship.length - 1; q >= 0; q--) { const [d, a] = ship[q]; if (d > end) continue;
+      if (left > tol) oldest = d;
+      const take = Math.min(a, left); left -= take;
+      BK.forEach((b, k) => { if (end - d > b) older[k] += take; });
+      if (left <= 0.005) break; }
+    if (left > 0.005) { if (left > tol) oldest = 0; BK.forEach((b, k) => { if (end > b) older[k] += left; }); }
+    return [end - oldest, older];
+  }
+  const keep = [];
+  for (const c of D.clients) {
+    for (const k of D.fields) c[k] = c[k].slice(0, j + 1);
+    delete c.pn;
+    const h = c.hx;
+    if (h) {
+      let sm = 0, sd = 0; for (const [d, a] of h.sh) if (d >= beg && d < beg + nd) { sm += a; if (d <= end) sd += a; }
+      const g = closed ? 1 : sm > 0 ? sd / sm : fP;   // доля месяца до этого дня — по отгрузкам
+      const mv = a => { let s = 0; for (const [d, x] of a) if (d >= beg && d <= end) s += x; return s; };
+      const debt = (h.G[i - 1] || 0) + mv(h.dm), tdebt = (h.T[i - 1] || 0) + mv(h.tm);
+      const F = closed ? 1 : f;
+      const bl = (a, xi, keepLast) => { const o = []; for (let t = 0; t < i; t++) o.push(F * a[t] + (1 - F) * (t ? a[t - 1] : 0));
+        o.push(keepLast || closed ? xi : xi + (1 - F) * (a[i - 1] || 0)); return o; };
+      const part = (a, q) => closed ? a[i] : a[i] * q;
+      const R = bl(h.R, part(h.R, g)), C = bl(h.C, part(h.C, g)), K = bl(h.K, part(h.K, g)), Vv = bl(h.V, part(h.V, g)), Sx = bl(h.S, part(h.S, g)), Px = bl(h.P, part(h.P, fP));
+      const rev12 = sum(R, i - 11, i);
+      let v = null;
+      if (rev12 > 0) {
+        const [age, older] = aging(h.sh, debt), tage = aging(h.st, tdebt)[0];
+        const span = h.f0 === null || h.f0 === 0 ? 12 : Math.min(12, Math.max(1, i - h.f0 + 1)), k6 = Math.min(6, i - 11), k3 = Math.min(3, i - 11);
+        const GDb = bl(h.G, debt, true); let ad = 0; for (let t = i - span + 1; t <= i; t++) ad += Math.max(0, GDb[t]);
+        let run = 0, el = 0, st0 = 0, gap = 0, seen = false;
+        for (let t = 0; t <= i; t++) { if (Sx[t] > 50) { if (!seen || gap >= 6) { st0 = t; run = 0; el = 0; } seen = true; gap = 0; run++; if (run >= 3) el = 1; } else { gap++; run = 0; } }
+        v = { a: age, d: pr(debt), o: older.map(pr), gp: pr(rev12 - sum(C, i - 11, i) - sum(K, i - 11, i)), ok: pr(sum(K, i - 11, i)), tr: Math.max(0, pr(tdebt / 65)), ta: tage,
+              ad: pr(ad / span), rv: pr(rev12), x6: r2(sum(Vv, i - k6 + 1, i)), y6: r2(sum(Vv, i - k6 - 11, i - 12)), x3: r2(sum(Vv, i - k3 + 1, i)), y3: r2(sum(Vv, i - k3 - 11, i - 12)),
+              ac: R.slice(i - 11, i + 1).filter(x => x > 0).length, sp: span, s3: pr(sum(Sx, i - 2, i)), p3: pr(sum(Px, i - 2, i)), rn: run, el, rs: seen ? i - st0 : 0 };
+      }
+      if (closed && D.chk) D.chk.push([c.n, j, v]);
+      if (!closed) for (const k of D.fields) c[k][j] = v ? v[k] : null;   // закрытый месяц уже посчитан score.py — берём как есть
+      c.s6 = pr(sum(Sx, i - 5, i));
+      const d6 = h.sh.filter(([d, a]) => d <= end && end - d < 183 && a > 50).map(x => x[1]).sort((p, q) => p - q);
+      const past = h.sh.filter(([d, a]) => d <= end && a > 50);
+      c.ld = past.length ? end - past[past.length - 1][0] : 9999; c.sd = d6.length;
+      c.so = d6.length ? Math.min(pr(d6.length % 2 ? d6[d6.length >> 1] : (d6[d6.length / 2 - 1] + d6[d6.length / 2]) / 2), c.s6) : 0;
+    }
+    if (c.a.some(x => x !== null && x !== undefined)) keep.push(c);
+  }
+  D.clients = keep; D.quiet = []; D.months = D.months.slice(0, j + 1); D.partial = !full || (cur && D.partial); D.asof = day + 'T23:59:00';
+}
+if (AT) atDay(DATA, AT);
 /* =====================================================================================
    ПРАВИЛА. Эти числа можно менять на странице «⚙ Правила и настройки» (сохраняются в браузере).
    ===================================================================================== */
@@ -173,7 +243,7 @@ function lateInfo(c, v, i) {
   const L = c.nt || !+S.termRed ? 0 : Math.max(0, v.a - T0of(c, v, i) - (+S.termPlus || 0));
   if (!L) return { L: 0, G: 0, ok: false, X: 0, st: 0 };
   let G = 0;
-  if (c.lm !== 1 && c.mc) { if (i === NOW) G = PTS ? (PTS[c.mc] || 0) + ((PGR && PGR[c.mc]) || 0) : 0; else if (PUSED && (PUSED[c.mc] || []).includes(M[i])) G = L; }
+  if (c.lm !== 1 && c.mc) { if (i === NOW && !AT) G = PTS ? (PTS[c.mc] || 0) + ((PGR && PGR[c.mc]) || 0) : 0; else if (PUSED && (PUSED[c.mc] || []).includes(M[i])) G = L; }
   const X = Math.max(0, L - G);
   return { L, G, ok: X === 0, X, st: Math.ceil(X / S.cutStep) };
 }
@@ -315,8 +385,8 @@ function limits(k, i = NOW) {
   // Баллы поведения: 1 балл = 1 день на оплату просрочки без наказания. Отгрузку баллы НЕ открывают — 1С блокирует заказ, пока есть просрочка.
   // Пока защита действует — «шанс»: клиент жёлтый, срок не трогаем. Защита кончилась (или баллов не было) — «чёрный список»:
   // сразу минус 20% исходного срока, потом ещё минус 20% за каждые следующие 10 дней; 100% — только предоплата.
-  const wk = i === NOW && WEEKP && c.mc && !trial() ? WEEKP[c.mc] : null;   // числа на пульте изменены — считаем заново
-  const P = i === NOW && PTS && c.mc && !c.nt ? (PTS[c.mc] || 0) : null;
+  const wk = i === NOW && !AT && WEEKP && c.mc && !trial() ? WEEKP[c.mc] : null;   // числа на пульте изменены — считаем заново
+  const P = i === NOW && !AT && PTS && c.mc && !c.nt ? (PTS[c.mc] || 0) : null;
   const li = lateInfo(c, v, i), isLate = li.L > 0, lateD = li.L, grace = !pre && li.L > 0 && li.ok, left = grace ? li.G - li.L : 0;
   const ref0 = c.lm > 1 ? c.lm : r100(U * T0 / 30), overNow = !pre && (c.lm > 1 ? D > c.lm : U >= 1 && D > ref0 && isLate);   // долг больше лимита из 1С; без лимита в 1С — только если опаздывает
   const idle = i === NOW && c.ld !== undefined ? !(c.ld <= S.idleDays) : !(v.s3 > 0);   // за 30 дн. ничего не купил — не повышаем (нет долга, потому что нет отгрузок, — это не «платит быстро»)
@@ -483,7 +553,7 @@ const nf = (x, d = 0) => (x === null || x === undefined || isNaN(x)) ? '—' : x
 const usd = x => x === null || x === undefined ? '—' : (x < 0 ? '−$' : '$') + nf(Math.abs(Math.round(x)));
 const usdk = x => { const a = Math.abs(x), s = x < 0 ? '−' : ''; return a >= 1e6 ? s + '$' + nf(a / 1e6, 1) + ' млн' : a >= 1e3 ? s + '$' + nf(a / 1e3) + ' тыс.' : s + '$' + nf(a); };
 const pc = p => Math.round(p * 100) + '%';
-const mlab = i => i === NOW && PART ? 'сегодня' : RU[+M[i].slice(5) - 1] + ' ' + M[i].slice(2, 4);
+const mlab = i => i === NOW && PART ? (AT ? +AT.slice(8) + ' ' + RU[+AT.slice(5, 7) - 1] : 'сегодня') : RU[+M[i].slice(5) - 1] + ' ' + M[i].slice(2, 4);
 function mdate(i) {
   if (i === NOW && PART) return ASOF.getDate() + ' ' + RUG[ASOF.getMonth()] + ' ' + ASOF.getFullYear();
   const y = +M[i].slice(0, 4), m = +M[i].slice(5); return new Date(y, m, 0).getDate() + ' ' + RUG[m - 1] + ' ' + y;
@@ -513,13 +583,23 @@ function recompute() {
 }
 function render() {
   const rules = st.page === 'rules';   // «Правила и настройки» — отдельная страница: без вкладок с клиентами
-  $('tabs').style.display = $('rulesBtn').style.display = $('howto').style.display = rules ? 'none' : '';
+  $('tabs').style.display = rules ? 'none' : ''; $('howto').style.display = $('rulesBtn').style.display = rules || AT ? 'none' : '';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab && st.client < 0));
   const m = $('main');
   if (rules) m.innerHTML = rulesView();
   else if (st.client >= 0) m.innerHTML = cardView(st.client, st.at === null || st.at === undefined ? NOW : st.at);
-  else m.innerHTML = { today: todayView, list: listView, test: testView }[st.tab]();
+  else m.innerHTML = { today: todayView, list: listView, test: testView, hist: histView }[st.tab]();
   wire();
+}
+function histView() {   // вкладка «История»: выбрать день — страница покажет клиентов на конец этого дня
+  const t = new Date(ASOF0.slice(0, 10) + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() - 1); const yd = t.toISOString().slice(0, 10);
+  if (!DATA.hx) return '<div class="card" style="margin-top:16px">Истории по дням нет: на этом компьютере не выгружен долг по дням (pull_daydebt.py).</div>';
+  return `<div class="card" style="margin-top:16px"><h2>Как было на любой день</h2>
+  <p>Выберите день с 1 января 2024 по вчера. Страница покажет клиентов на конец этого дня — как если бы это был «сегодня»: плитки, «Сегодня», все клиенты, карточки.</p>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0"><input type="date" id="atDate" min="2024-01-01" max="${yd}" value="${AT || yd}" style="font:inherit;font-size:18px;padding:6px 10px">
+  <button id="atGo">Показать</button>${AT ? '<button id="atBack">← К сегодняшнему дню</button>' : ''}</div>
+  <div class="sub">Как считаем. Долг и «ждёт оплаты» — точно на конец дня (движения 1С по дням). Покупки за 12, 6 и 3 мес. кончаются этим днём; неполный месяц делим по дням отгрузок.
+  Цвет за прошлые месяцы — как на конец каждого месяца. Срок оплаты — июньский (как сейчас), лимит — из 1С на сегодня. Баллы поведения — только с декабря 2026. Правила — те, что сейчас на странице.</div></div>`;
 }
 function rowsTable(ks, cols) {
   return `<table><tr>${cols.map(c => `<th${c[2] ? ' class="n"' : ''}>${c[0]}</th>`).join('')}</tr>` +
@@ -539,7 +619,7 @@ function fcMark(col, f, big) {
 // ↗ у долга — платит медленнее, ↘ у балла — балл падает. Подробности — во всплывающей подсказке и в карточке.
 // Стрелка «как было 3 месяца назад» у балла, прибыли и долга: зелёная — стало лучше, красная — хуже, серая — почти так же.
 // Под числом — само число на конец того месяца.
-const P3 = () => NOW - 3;
+const P3 = () => Math.max(0, NOW - 3);   // в «Истории» на первые месяцы 2024 г. раньше января 2024 данных нет
 function trend(now, before, good, need) {   // good: +1 — рост хорошо (балл, прибыль), −1 — рост плохо (долг); need(before) — порог изменения
   if (before === null || before === undefined) return '';
   const d = now - before, up = d >= need(before), down = -d >= need(before);
@@ -671,7 +751,7 @@ function cardView(k, i = NOW) {
     `Покупки в <b>${v.ac} мес. из ${v.sp}</b>${v.sp < 12 ? ' (клиент с нами ' + v.sp + ' мес.)' : ''}.`,
     v.tr > TMIN ? `Не вернул тару: <b>${yash(v.tr)}</b>; самая старая не возвращается <b>${v.ta} дн.</b>` : 'Вся тара возвращена.'];
   const out = past && O <= NOW ? (r.col[O] === null ? 'перестал покупать' : `${badge(r.col[O], r.sc[O])}`) : null;
-  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button>${past ? '<button id="atNow">Показать на сегодня</button>' : `<button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Деловое письмо клиенту от менеджера на узбекском: условия (срок сейчас и новый, лимит, тара в штуках), благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word, узб.)</button><button id="letterT" title="Тот же текст письма клиенту (на узбекском) — в буфер обмена: вставить в Telegram или почту.">📋 Текст письма клиенту</button>`}</div>
+  let h = `<div style="display:flex;gap:10px;flex-wrap:wrap"><button id="back">← Назад</button>${past ? `<button id="atNow">Показать на ${AT ? mdate(NOW) : 'сегодня'}</button>` : AT ? '' : `<button id="letter" title="Короткая записка менеджеру клиента: что не так и что сделать. Скачается файл Word.">✉ Письмо менеджеру (Word)</button><button id="letterC" title="Деловое письмо клиенту от менеджера на узбекском: условия (срок сейчас и новый, лимит, тара в штуках), благодарность, что сейчас не оплачено и о чём просим. Без баллов и цветов. Скачается файл Word — перед отправкой прочитайте и поправьте.">✉ Письмо клиенту (Word, узб.)</button><button id="letterT" title="Тот же текст письма клиенту (на узбекском) — в буфер обмена: вставить в Telegram или почту.">📋 Текст письма клиенту</button>`}</div>
   ${past ? `<div class="card warn" style="margin-top:12px">Карточка на <b>${mdate(i)}</b>: балл, цвет, долг и прогноз — какими они были тогда. Срок оплаты и лимит — из 1С на сегодня.${out ? ` Через ${H} мес. (${mdate(O)}) клиент стал: ${out}.` : ''}${r.col[NOW] !== null ? ` Сегодня: ${badge(r.col[NOW], r.sc[NOW])}.` : ''}</div>` : ''}
   <div style="display:flex;gap:18px;align-items:center;margin:14px 0 4px;flex-wrap:wrap"><div>${badge(r.col[i], r.sc[i], 1)}</div>
     <div><h1>${esc(c.n)}</h1><div class="sub">${esc(c.m || 'менеджер не указан')} · данные на ${mdate(i)}</div></div></div>
@@ -906,7 +986,7 @@ function xlLabel() {   // кнопка в шапке: обычный файл н
   const b = $('xlBtn'); if (!b) return;
   if (b.dataset.t0 === undefined) b.dataset.t0 = b.textContent;
   b.textContent = trial() ? '⬇ Скачать Excel — пробный расчёт по вашим числам' : b.dataset.t0;
-  b.style.display = LIMX || trial() ? '' : 'none';
+  b.style.display = !AT && (LIMX || trial()) ? '' : 'none';
 }
 function rulesView() {
   const cnt = [0, 0, 0]; RES.forEach(r => r.col[NOW] !== null && cnt[r.col[NOW]]++);
@@ -1012,6 +1092,7 @@ function rulesView() {
 function openClient(k) { if (st.client < 0) st.at = st.tab === 'test' && st.testT !== null && RES[+k].col[st.testT] !== null ? st.testT : null;   // из «Проверки прогноза» — карточка на ту дату
   st.from = st.client >= 0 ? st.from : st.tab; st.client = +k; render(); window.scrollTo(0, 0); }
 function wire() {
+  if ($('atGo')) { $('atGo').onclick = () => { const v = $('atDate').value; if (v) location.hash = 'at=' + v; }; if ($('atBack')) $('atBack').onclick = () => { location.hash = ''; }; }
   document.querySelectorAll('[data-k]').forEach(e => {
     if (e.id === 'ch') return;
     e.addEventListener('click', ev => { ev.preventDefault(); openClient(e.dataset.k); });
@@ -1225,12 +1306,13 @@ function csv() {
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { st.tab = b.dataset.t; st.client = -1; render(); });
 // «Правила и настройки» — отдельная страница с адресом #rules (кнопка «Назад» в браузере тоже работает)
 function goHome() { if (st.fromMain) history.back(); else location.hash = ''; }
-window.addEventListener('hashchange', () => { st.page = location.hash === '#rules' ? 'rules' : 'main'; if (st.page === 'main') st.fromMain = false; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { const a = (/^#at=(\d{4}-\d\d-\d\d)$/.exec(location.hash) || [])[1] || null; if (a !== AT && !(AT && location.hash === '#rules')) { location.reload(); return; } st.page = location.hash === '#rules' ? 'rules' : 'main'; if (st.page === 'main') st.fromMain = false; render(); window.scrollTo(0, 0); });
 st.page = location.hash === '#rules' ? 'rules' : 'main';
+if (AT) st.tab = 'today';
 (function header() {
   const h = (Date.now() - ASOF) / 36e5, dd = String(ASOF.getDate()).padStart(2, '0') + '.' + String(ASOF.getMonth() + 1).padStart(2, '0') + '.' + ASOF.getFullYear() + ' ' + ASOF.toTimeString().slice(0, 5);
   $('src').innerHTML = `Данные 1С на <b>${dd}</b>. Обновляется каждый день в 06:00.` + (DATA.recon && DATA.recon.cards === 0 ? ' Долги сверены с 1С — расхождений нет.' : ` <span class="warn">Расхождение с 1С по ${DATA.recon.cards} карточкам.</span>`) +
-    (h > 36 ? ` <span class="warn">⚠ Данные старше 36 часов. Если это копия — попросите свежую. Если это основной компьютер — обновление не прошло, см. refresh_log.txt.</span>` : '');
+    (h > 36 && !AT ? ` <span class="warn">⚠ Данные старше 36 часов. Если это копия — попросите свежую. Если это основной компьютер — обновление не прошло, см. refresh_log.txt.</span>` : '');
   const th = localStorage.getItem('samplast_theme') || 'light'; document.documentElement.dataset.theme = th;
   $('theme').textContent = th === 'dark' ? '☀ Светлый фон' : '☾ Тёмный фон';
   $('theme').onclick = () => { const n = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; localStorage.setItem('samplast_theme', n); document.documentElement.dataset.theme = n; $('theme').textContent = n === 'dark' ? '☀ Светлый фон' : '☾ Тёмный фон'; };
@@ -1249,6 +1331,12 @@ st.page = location.hash === '#rules' ? 'rules' : 'main';
     a.download = LIMX.name; document.body.appendChild(a); a.click(); a.remove();
   };
   $('rulesBtn').onclick = () => { st.fromMain = true; location.hash = 'rules'; };
+  if (AT) {   // режим «История»: сверху — какой это день и как вернуться
+    $('src').innerHTML = `<span class="warn" style="font-size:16px">📅 История: клиенты на конец дня <b>${mdate(NOW)}</b> — так было тогда.</span> <a href="#" id="atHome">← К сегодняшнему дню</a>`;
+    $('atHome').onclick = e => { e.preventDefault(); location.hash = ''; };
+    ['histBtn', 'xlBtn', 'rulesBtn'].forEach(id => { if ($(id)) $(id).style.display = 'none'; });
+    const tb = document.querySelector('#tabs button[data-t="today"]'); if (tb) tb.textContent = 'На ' + mdate(NOW);
+  }
 })();
 recompute(); render();
 </script>

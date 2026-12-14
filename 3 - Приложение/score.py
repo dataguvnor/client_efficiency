@@ -175,6 +175,18 @@ def term_journal(u, mc, base, now1):
         elif now1 in WKN.get(mc, ()) and now1 < (cur or 30): TH['pen'][u] = now1   # внесли урезание из нашего Excel
         else: TH['th'].setdefault(u, []).append([str(ASOF.date()), now1]); TH['pen'].pop(u, None)   # решение отдела продаж
     return TH['th'].get(u, []), TH['pen'].get(u)
+# История (вкладка «История», 14.12.2026): долг по дням = остаток на конец прошлого месяца + движения счёта 4000 за дни месяца.
+# До LIVE_FROM — data/dd_hist.json (pull_daydebt.py, один раз), дальше — data/live/dd.json (pull_1c.py каждый день).
+D0 = DEB_START; dof = lambda d: (d - D0).days
+_ddh = os.path.join(DATA, 'dd_hist.json'); HAS_DD = os.path.exists(_ddh) and os.path.exists(os.path.join(LIVE, 'dd.json'))
+dmv = collections.defaultdict(lambda: collections.defaultdict(float)); dmvT = collections.defaultdict(lambda: collections.defaultdict(float))
+if HAS_DD:
+    for r in [x for x in rows(_ddh) if x['День'][:7] < LIVE_FROM] + [x for x in rows(os.path.join(LIVE, 'dd.json')) if x['День'][:7] >= LIVE_FROM]:
+        c_ = r['КодК']
+        if c_ in unit_of and c_ not in internal and c_ in cards: (dmvT if c_ in TARA else dmv)[unit_of[c_]][dof(dt.date.fromisoformat(r['День'][:10]))] += r['Дв']
+else: print('WARNING: no daily debt (data/dd_hist.json) - the history tab is off; run pull_daydebt.py once')
+R2 = lambda a: [round(float(x), 2) for x in a]
+DDBAD = [0, 0]
 clients, quiet = [], []
 for u in sorted(set(um.index.get_level_values(0))):
     g = um.loc[u].reindex(MONTHS).fillna(0)
@@ -227,6 +239,14 @@ for u in sorted(set(um.index.get_level_values(0))):
             else: _gap += 1; _run = 0
         val['rn'], val['el'], val['rs'] = _run, _el, (i - _start if _seen else 0)
         for f in FIELDS: c[f].append(val[f])
+    if HAS_DD:   # сырьё для «Истории»: месячные суммы с янв. 2023 и движения по дням (смещение в днях от 01.10.2023)
+        c['hx'] = dict(f0=first, R=R2(A['Выручка']), C=R2(A['Себест']), K=R2(A['Откат']), V=[round(float(x), 4) for x in A[vol]], S=R2(A['Продажи']), P=R2(A['Оплаты']),
+                       G=R2(GD), T=R2(A['ДолгТ']), sh=[[dof(d), round(x, 2)] for d, x in deb.get(u, [])], st=[[dof(d), round(x, 2)] for d, x in debT.get(u, [])],
+                       dm=sorted([k, round(x, 2)] for k, x in dmv[u].items() if abs(x) > 0.004), tm=sorted([k, round(x, 2)] for k, x in dmvT[u].items() if abs(x) > 0.004))
+        for i in range(EV, L):   # проверка: сумма движений по дням за месяц = изменение долга за месяц
+            y, mo = map(int, MONTHS[i].split('-')); a0, a1 = dof(dt.date(y, mo, 1)), dof(dt.date(y, mo, calendar.monthrange(y, mo)[1]))
+            sd = sum(x for k, x in dmv[u].items() if a0 <= k <= a1)
+            DDBAD[0] += 1; DDBAD[1] += abs(sd - (GD[i] - GD[i - 1])) > 0.05
     c['s6'] = round(B['Продажи'][L - 5:L + 1].sum())   # продажи за 6 мес по сегодня — для лимита в понедельничном отчёте
     _d6 = [x for d, x in deb.get(u, []) if (ASOF.date() - d).days < 183 and x > 50]   # отгрузки по дням за 6 мес (от $50)
     c['ld'] = min([(ASOF.date() - d).days for d, x in deb.get(u, []) if x > 50], default=9999)   # дней с последней отгрузки (от $50)
@@ -239,6 +259,7 @@ for u in sorted(set(um.index.get_level_values(0))):
                       d=round(debt_now)))
     if any(x is not None for x in c['a']): clients.append(c)   # раньше оценивался — история нужна для проверки прогноза
 quiet.sort(key=lambda q: (-max(q['d'], 0), -q['rev']))
+if HAS_DD: print('daily debt vs month change: checked', DDBAD[0], 'client-months, differences', DDBAD[1], flush=True)
 print('scored today', sum(c['a'][-1] is not None for c in clients), '| with history', len(clients), '| no sales in 12 months', len(quiet), flush=True)
 
 # ---------- 5. Дневник: сегодняшние числа по клиентам (на странице не показываются) ----------
@@ -251,7 +272,7 @@ for p in older_days[:-90]: os.remove(p)            # храним 90 дней
 
 # ---------- 6. Страница ----------
 _tmp = _thf + '.tmp'; json.dump(TH, open(_tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(_tmp, _thf)
-data = dict(asof=META['asof'], base=BASE_T['label'] if BASE_T else None, months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
+data = dict(asof=META['asof'], m0=MONTHS[0], ev=EV, hx=int(HAS_DD), base=BASE_T['label'] if BASE_T else None, months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
             clients=clients, quiet=quiet, built=dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))
 js = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
 html = open(os.path.join(HERE, 'page.html'), encoding='utf-8').read().replace('/*DATA*/null', js)
