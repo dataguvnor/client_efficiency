@@ -169,6 +169,8 @@ function atDay(D, day) {
   D.clients = keep; D.quiet = []; D.months = D.months.slice(0, j + 1); D.partial = !full || (cur && D.partial); D.asof = day + 'T23:59:00';
 }
 if (AT) atDay(DATA, AT);
+// Баллы поведения, которыми пользуется страница: сегодня — из points.json (weekly.py); в «Истории» — прогон по дням с января 2024 (simPoints)
+let PT = AT ? {} : PTS, PG = AT ? {} : PGR, PU = AT ? {} : PUSED;
 /* =====================================================================================
    ПРАВИЛА. Эти числа можно менять на странице «⚙ Правила и настройки» (сохраняются в браузере).
    ===================================================================================== */
@@ -243,7 +245,7 @@ function lateInfo(c, v, i) {
   const L = c.nt || !+S.termRed ? 0 : Math.max(0, v.a - T0of(c, v, i) - (+S.termPlus || 0));
   if (!L) return { L: 0, G: 0, ok: false, X: 0, st: 0 };
   let G = 0;
-  if (c.lm !== 1 && c.mc) { if (i === NOW && !AT) G = PTS ? (PTS[c.mc] || 0) + ((PGR && PGR[c.mc]) || 0) : 0; else if (PUSED && (PUSED[c.mc] || []).includes(M[i])) G = L; }
+  if (c.lm !== 1 && c.mc) { if (i === NOW) G = PT ? (PT[c.mc] || 0) + ((PG && PG[c.mc]) || 0) : 0; else if (PU && (PU[c.mc] || []).includes(M[i])) G = L; }
   const X = Math.max(0, L - G);
   return { L, G, ok: X === 0, X, st: Math.ceil(X / S.cutStep) };
 }
@@ -386,7 +388,7 @@ function limits(k, i = NOW) {
   // Пока защита действует — «шанс»: клиент жёлтый, срок не трогаем. Защита кончилась (или баллов не было) — «чёрный список»:
   // сразу минус 20% исходного срока, потом ещё минус 20% за каждые следующие 10 дней; 100% — только предоплата.
   const wk = i === NOW && !AT && WEEKP && c.mc && !trial() ? WEEKP[c.mc] : null;   // числа на пульте изменены — считаем заново
-  const P = i === NOW && AT && c.mc && !c.nt ? 0 : i === NOW && !AT && PTS && c.mc && !c.nt ? (PTS[c.mc] || 0) : null;
+  const P = i === NOW && PT && c.mc && !c.nt ? (PT[c.mc] || 0) : null;
   const li = lateInfo(c, v, i), isLate = li.L > 0, lateD = li.L, grace = !pre && li.L > 0 && li.ok, left = grace ? li.G - li.L : 0;
   const ref0 = c.lm > 1 ? c.lm : r100(U * T0 / 30), overNow = !pre && (c.lm > 1 ? D > c.lm : U >= 1 && D > ref0 && isLate);   // долг больше лимита из 1С; без лимита в 1С — только если опаздывает
   const idle = i === NOW && c.ld !== undefined ? !(c.ld <= S.idleDays) : !(v.s3 > 0);   // за 30 дн. ничего не купил — не повышаем (нет долга, потому что нет отгрузок, — это не «платит быстро»)
@@ -574,8 +576,43 @@ const fcSub = '% — насколько уверены: так было у по�
 const whoW = k => `<div class="who">${who(k)}</div>`;   // под именем — только менеджер (короткие причины убраны 8 дек.)
 let RES, TAB, FC, ADV, st = { tab: 'today', client: -1, from: 'today', filter: 'all', mgr: '', q: '', sort: 'ep', dir: -1, testT: null, open: {}, page: 'main', fromMain: false };
 
+// «История»: баллы поведения на выбранный день. Прогоняем их по дням с 1 января 2024 по тем же правилам, что weekly.py сегодня:
+// каждый день опоздания списывает 1 балл, пока баллы есть (gr — сколько ушло на текущее опоздание); баллы кончились — месяцы этого опоздания «не покрыты» (out);
+// на конец закрытого месяца +5, если балл от 80 и в этом месяце баллы не тратились (не больше 20). Так вся идея проверяется на прошлом целиком.
+function simPoints() {
+  PT = {}; PG = {}; PU = {};
+  const j0 = 0;   // с января 2024 (решение 14.12.2026): проверяем всю идею на прошлом, а не только с 2026 года
+  const off = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2023, 9, 1)) / 864e5);
+  const endOff = off(+AT.slice(0, 4), +AT.slice(5, 7), +AT.slice(8, 10));
+  const st = CL.map(c => c.hx && c.mc ? { p: 0, gr: 0, sp: [], out: new Set() } : null);
+  const age = (sh, debt, end) => { if (debt <= 100) return 0; const tol = Math.min(100, 0.01 * debt); let left = debt, oldest = end;
+    for (let q = sh.length - 1; q >= 0; q--) { const d = sh[q][0]; if (d > end) continue; if (left > tol) oldest = d; left -= Math.min(sh[q][1], left); if (left <= 0.005) break; }
+    if (left > 0.005 && left > tol) oldest = 0; return end - oldest; };
+  for (let j = j0; j <= NOW; j++) {
+    const y = +M[j].slice(0, 4), m = +M[j].slice(5), nd = new Date(Date.UTC(y, m, 0)).getUTCDate(), a0 = off(y, m, 1), i = j + DATA.ev, mon = M[j];
+    const last = Math.min(a0 + nd - 1, endOff);
+    CL.forEach((c, k) => { const s = st[k]; if (!s || c.nt || c.lm === 1 || !+S.termRed) { if (s) s.gr = 0; return; }
+      const h = c.hx, dm = h.dm, T = (c.tm || +S.baseDays) + (+S.termPlus || 0); let debt = h.G[i - 1] || 0, q = 0;
+      while (q < dm.length && dm[q][0] < a0) q++;
+      for (let d = a0; d <= last; d++) {
+        while (q < dm.length && dm[q][0] === d) debt += dm[q++][1];
+        const late = Math.max(0, age(h.sh, debt, d) - T);
+        if (!late) { s.gr = 0; continue; }
+        if (late < s.gr) s.gr = late;
+        const take = Math.min(s.p, late - s.gr);
+        if (take > 0) { s.p -= take; s.gr += take; s.sp.push([d, mon]); }
+        if (late > s.gr && s.gr) { s.out.add(mon); for (const e of s.sp) if (e[0] >= d - late) s.out.add(e[1]); }
+      } });
+    PU = {}; CL.forEach((c, k) => { const s = st[k]; if (!s) return; const ms = [...new Set(s.sp.map(e => e[1]))].filter(x => !s.out.has(x)); if (ms.length) PU[c.mc] = ms; });
+    if (j < NOW) { const R = compute();   // месяц закрыт: +5 тем, кто закрыл его с баллом от 80 и баллы в нём не тратил
+      CL.forEach((c, k) => { const s = st[k]; if (!s) return; const sc = R[k].sc[j];
+        if (sc !== null && Math.floor(sc) >= S.ptsMin && s.p < S.ptsCap && !s.sp.some(e => e[1] === mon)) s.p += Math.min(S.ptsAdd, S.ptsCap - s.p); }); }
+  }
+  CL.forEach((c, k) => { const s = st[k]; if (!s) return; if (s.p) PT[c.mc] = s.p; if (s.gr) PG[c.mc] = s.gr; });
+}
 function recompute() {
   applyTerm();
+  if (AT) simPoints();
   RES = compute(); TAB = table(LAST, +S.H);
   FC = RES.map(r => r.col[NOW] === null ? null : predict(TAB, r, NOW));
   ADV = CL.map((c, k) => advice(k));
@@ -599,7 +636,7 @@ function histView() {   // вкладка «История»: выбрать д�
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0"><input type="date" id="atDate" min="2024-01-01" max="${yd}" value="${AT || yd}" style="font:inherit;font-size:18px;padding:6px 10px">
   <button id="atGo">Показать</button>${AT ? '<button id="atBack">← К сегодняшнему дню</button>' : ''}</div>
   <div class="sub">Как считаем. Долг и «ждёт оплаты» — точно на конец дня (движения 1С по дням). Покупки за 12, 6 и 3 мес. кончаются этим днём; неполный месяц делим по дням отгрузок.
-  Цвет за прошлые месяцы — как на конец каждого месяца. Срок оплаты — июньский (как сейчас), лимит — из 1С на сегодня. Баллы поведения — только с декабря 2026. Правила — те, что сейчас на странице.</div></div>`;
+  Цвет за прошлые месяцы — как на конец каждого месяца. Срок оплаты — июньский (как сейчас), лимит — из 1С на сегодня. Баллы поведения посчитаны по дням с января 2024 по сегодняшним правилам — как если бы они работали уже тогда. Правила — те, что сейчас на странице.</div></div>`;
 }
 function rowsTable(ks, cols) {
   return `<table><tr>${cols.map(c => `<th${c[2] ? ' class="n"' : ''}>${c[0]}</th>`).join('')}</tr>` +
