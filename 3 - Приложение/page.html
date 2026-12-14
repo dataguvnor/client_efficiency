@@ -386,7 +386,7 @@ function limits(k, i = NOW) {
   // Пока защита действует — «шанс»: клиент жёлтый, срок не трогаем. Защита кончилась (или баллов не было) — «чёрный список»:
   // сразу минус 20% исходного срока, потом ещё минус 20% за каждые следующие 10 дней; 100% — только предоплата.
   const wk = i === NOW && !AT && WEEKP && c.mc && !trial() ? WEEKP[c.mc] : null;   // числа на пульте изменены — считаем заново
-  const P = i === NOW && !AT && PTS && c.mc && !c.nt ? (PTS[c.mc] || 0) : null;
+  const P = i === NOW && AT && c.mc && !c.nt ? 0 : i === NOW && !AT && PTS && c.mc && !c.nt ? (PTS[c.mc] || 0) : null;
   const li = lateInfo(c, v, i), isLate = li.L > 0, lateD = li.L, grace = !pre && li.L > 0 && li.ok, left = grace ? li.G - li.L : 0;
   const ref0 = c.lm > 1 ? c.lm : r100(U * T0 / 30), overNow = !pre && (c.lm > 1 ? D > c.lm : U >= 1 && D > ref0 && isLate);   // долг больше лимита из 1С; без лимита в 1С — только если опаздывает
   const idle = i === NOW && c.ld !== undefined ? !(c.ld <= S.idleDays) : !(v.s3 > 0);   // за 30 дн. ничего не купил — не повышаем (нет долга, потому что нет отгрузок, — это не «платит быстро»)
