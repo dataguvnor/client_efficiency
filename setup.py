@@ -133,9 +133,15 @@ else:
     m = (6 * 60 - (5 * 60 - SYS_OFF)) % (24 * 60)   # 06:00 по Ташкенту (UTC+5) на часах сервера: на сервере с UTC это 01:00
     line = f'{m % 60} {m // 60} * * * cd "{APP}" && TZ=Asia/Tashkent PATH="{nd}:/usr/local/bin:/usr/bin:/bin" "{PY}" refresh.py >/dev/null 2>&1  # {TASK}'
     cur = subprocess.run(['crontab', '-l'], capture_output=True, text=True).stdout
-    keep = [l for l in cur.splitlines() if TASK not in l]   # старую строку задания заменяем, а не дублируем
-    r = subprocess.run(['crontab', '-'], input='\n'.join(keep + [line]) + '\n', text=True)
-    if r.returncode: stop('не удалось записать crontab')
-    print(f'OK  crontab: каждый день 06:00 по Ташкенту (на часах сервера {m // 60:02d}:{m % 60:02d})')
+    # Расписание уже настроено руками (строка запускает refresh.py из этой папки, но без нашего имени задания — например, со своими flock / TG_NOSEND):
+    # не трогаем и вторую строку не добавляем, иначе обновление пойдёт дважды.
+    own = [l for l in cur.splitlines() if not l.lstrip().startswith('#') and 'refresh.py' in l and APP in l and TASK not in l]
+    if own:
+        print('OK  в crontab уже есть своя строка запуска refresh.py — оставлена как есть, новая не добавлена:'); print('    ' + own[0][:160])
+    else:
+        keep = [l for l in cur.splitlines() if TASK not in l]   # старую строку задания заменяем, а не дублируем
+        r = subprocess.run(['crontab', '-'], input='\n'.join(keep + [line]) + '\n', text=True)
+        if r.returncode: stop('не удалось записать crontab')
+        print(f'OK  crontab: каждый день 06:00 по Ташкенту (на часах сервера {m // 60:02d}:{m % 60:02d})')
 
 print(f'\nГОТОВО. Страница: {os.path.join(ROOT, "Профиль клиентов.html")}')
