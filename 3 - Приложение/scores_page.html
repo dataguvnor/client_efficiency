@@ -135,7 +135,7 @@ function columns() {
 }
 // Год целиком: средний балл по концам закрытых месяцев года, в которые клиент оценивался, и сколько месяцев какого цвета.
 function yearAvg(c, y) { const ms = []; for (let i = 0; i < NC; i++) if (+M[i].slice(0, 4) === y) { const v = val(c, { t: 'm', i }); if (v) ms.push([i, v]); }
-  if (!ms.length) return null; const avg = ms.reduce((a, z) => a + Math.floor(z[1][0]), 0) / ms.length, cnt = [0, 0, 0]; ms.forEach(z => cnt[z[1][1]]++);
+  if (!ms.length) return null; const avg = ms.reduce((a, z) => a + Math.round(z[1][0]), 0) / ms.length, cnt = [0, 0, 0]; ms.forEach(z => cnt[z[1][1]]++);
   return { avg, col: avg >= S.green ? 2 : avg >= S.red ? 1 : 0, cnt, ms }; }
 function prevOf(c, pt, cols) {             // с чем сравнивать: предыдущая колонка этого вида, где у клиента есть балл; для первого дня — последний конец месяца
   const j = cols.findIndex(x => x.t === pt.t && x.i === pt.i);
@@ -163,14 +163,14 @@ function draw() {
   let h = '<thead><tr>' + th('name', 'Клиент', 'nm') + '<th>Менеджер</th>' + th('bp', 'Баллы поведения сейчас', 'w') + th('now', 'Балл сейчас', 'w') + cols.map((c, j) => th(j, c.lab)).join('') + '</tr></thead><tbody>';
   for (const k of ks) { const c = CL[k], now = val(c, TODAY), b = bpNow(c);
     h += `<tr><td class="nm" title="${esc(c.n)} · ${c.mc}">${esc(c.n)}</td><td class="mg">${esc(c.m)}</td><td class="bpn b${b ? Math.min(4, Math.ceil(b / 5)) : 0}">${b ?? ''}</td>` +
-      (now ? `<td class="c ${COLC[now[1]]}${now[7] ? ' ch' : ''}" data-k="${k}" data-t="${TODAY.t}" data-i="${TODAY.i}" title="${COLW[now[1]]}"><b>${Math.floor(now[0])}</b></td>` : '<td class="c e"></td>');
+      (now ? `<td class="c ${COLC[now[1]]}${now[7] ? ' ch' : ''}" data-k="${k}" data-t="${TODAY.t}" data-i="${TODAY.i}" title="${COLW[now[1]]}"><b>${Math.round(now[0])}</b></td>` : '<td class="c e"></td>');
     for (const pt of cols) { const sel = st.sel && st.sel.k === k && st.sel.t === pt.t && st.sel.i === pt.i ? ' sel' : '';
       if (pt.t === 'a') { const a = yearAvg(c, pt.i);
-        h += a ? `<td class="c ${COLC[a.col]}${sel}" data-k="${k}" data-t="a" data-i="${pt.i}" title="средний за ${pt.i}: зелёных ${a.cnt[2]}, жёлтых ${a.cnt[1]}, красных ${a.cnt[0]} мес.">${Math.floor(a.avg)}</td>` : '<td class="c e"></td>'; continue; }
+        h += a ? `<td class="c ${COLC[a.col]}${sel}" data-k="${k}" data-t="a" data-i="${pt.i}" title="средний за ${pt.i}: зелёных ${a.cnt[2]}, жёлтых ${a.cnt[1]}, красных ${a.cnt[0]} мес.">${Math.round(a.avg)}</td>` : '<td class="c e"></td>'; continue; }
       const v = val(c, pt);
       if (!v) { h += '<td class="c e"></td>'; continue; }
       if (st.w === 'b') { const x = bpAt(c, pt); h += x === null ? `<td class="c e" title="Баллы поведения считаются с января 2026"></td>` : `<td class="c b${Math.min(4, Math.ceil(x / 5))}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}">${x}</td>`; }
-      else h += `<td class="c ${COLC[v[1]]}${v[7] ? ' ch' : ''}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}" title="${COLW[v[1]]}${v[7] ? ' · второй шанс: ' + esc(v[7]) : ''}">${Math.floor(v[0])}</td>`; }
+      else h += `<td class="c ${COLC[v[1]]}${v[7] ? ' ch' : ''}${sel}" data-k="${k}" data-t="${pt.t}" data-i="${pt.i}" title="${COLW[v[1]]}${v[7] ? ' · второй шанс: ' + esc(v[7]) : ''}">${Math.round(v[0])}</td>`; }
     h += '</tr>'; }
   $('t').innerHTML = h + '</tbody>';
   const n = [0, 0, 0]; let bsum = 0, b20 = 0; ks.forEach(k => { const v = val(CL[k], TODAY); if (v) n[v[1]]++; const b = bpNow(CL[k]) || 0; bsum += b > 0; b20 += b === S.ptsCap; });
@@ -210,7 +210,7 @@ function whyChanged(c, pt, pv) {
   const f = forced(c, v, x), f0 = forced(c, v0, x0);
   if (f.length && !f0.length) out.unshift(`<span class="dn">▼ Стал «всегда красный»</span>: ${f.join('; ')}. ${v[4] & 1 ? 'Долг старше ' + S.stuckDays + ' дн.: балл не выше ' + (S.red - 1) + '.' : 'Балл при этом не срезаем — он считается по частям.'}`);
   if (!f.length && f0.length) out.unshift(`<span class="up">▲ Больше не «всегда красный»</span>: было — ${f0.join('; ')}.`);
-  if ((v[4] & 8) && !(v0[4] & 8)) out.unshift(`Испытательный месяц после опоздания: балл не выше ${S.green - 1} (по частям было бы ${Math.floor(v[3])}).`);
+  if ((v[4] & 8) && !(v0[4] & 8)) out.unshift(`Испытательный месяц после опоздания: балл не выше ${S.green - 1} (по частям было бы ${Math.round(v[3])}).`);
   if (!(v[4] & 8) && (v0[4] & 8)) out.unshift('<span class="up">▲ Испытательный месяц закончился</span>: месяц прошёл без опоздания.');
   if (f.length && f0.length && !ds.length) out.push('Остаётся «всегда красным».');
   return out;
@@ -219,11 +219,11 @@ function explainYear(k, y) {
   const c = CL[k], a = yearAvg(c, y); if (!a) return;
   const end = a.ms[a.ms.length - 1], lo = a.ms.reduce((m, z) => z[1][0] < m[1][0] ? z : m), hi = a.ms.reduce((m, z) => z[1][0] > m[1][0] ? z : m);
   let h = `<h2>${esc(c.n)}</h2><div class="sub">${esc(c.m)}${c.m ? ' · ' : ''}код 1С ${c.mc} · ${y} год · ${st.p ? 'с прибылью' : 'без прибыли'}${st.x ? '' : ' · без баллов поведения'}</div>`;
-  h += `<span class="big" style="background:var(--${COLC[a.col]})">${Math.floor(a.avg)}</span> средний балл за ${y} год`;
+  h += `<span class="big" style="background:var(--${COLC[a.col]})">${Math.round(a.avg)}</span> средний балл за ${y} год`;
   h += `<div class="box">Средний считается по концам месяцев, в которые клиент оценивался: <b>${a.ms.length}</b> мес.${y === +M[NC - 1].slice(0, 4) && M[NC - 1].slice(5) !== '12' ? ' (год ещё идёт: по ' + mlab(NC - 1) + ')' : ''}<br>`
     + `<span class="chip cg">✓ зелёных ${a.cnt[2]}</span> <span class="chip cy">! жёлтых ${a.cnt[1]}</span> <span class="chip cr">✕ красных ${a.cnt[0]}</span><br>`
-    + `На конец года (${mlab(end[0])}): <b>${Math.floor(end[1][0])}</b>, ${COLW[end[1][1]]}. Самый низкий — ${Math.floor(lo[1][0])} (${mlab(lo[0])}), самый высокий — ${Math.floor(hi[1][0])} (${mlab(hi[0])}).</div>`;
-  h += '<h3>По месяцам</h3>' + a.ms.map(([i, v]) => `<div class="prt"><b>${mlab(i)}</b><span><span class="chip c${COLC[v[1]]}">${Math.floor(v[0])} · ${COLW[v[1]]}</span></span>`
+    + `На конец года (${mlab(end[0])}): <b>${Math.round(end[1][0])}</b>, ${COLW[end[1][1]]}. Самый низкий — ${Math.round(lo[1][0])} (${mlab(lo[0])}), самый высокий — ${Math.round(hi[1][0])} (${mlab(hi[0])}).</div>`;
+  h += '<h3>По месяцам</h3>' + a.ms.map(([i, v]) => `<div class="prt"><b>${mlab(i)}</b><span><span class="chip c${COLC[v[1]]}">${Math.round(v[0])} · ${COLW[v[1]]}</span></span>`
     + ((v[4] & 31) || v[7] ? `<small>${(v[4] & 7) ? 'всегда красный: ' + forced(c, v, c.inp[i]).join('; ') : (v[4] & 8) ? 'испытательный месяц после опоздания' : (v[4] & 16) ? 'опаздывает под защитой баллов поведения: не выше жёлтого' : ''}${v[7] ? 'второй шанс: ' + esc(v[7]) : ''}</small>` : '') + '</div>').join('');
   h += '<div class="note" style="margin-top:8px">Подробно о месяце — режим «По месяцам», нажать на ячейку.</div>';
   $('pc').innerHTML = h.replace(/\.\./g, '.'); $('panel').classList.add('on');
@@ -235,10 +235,10 @@ function explain(k, pt) {
   h += `<div class="box"><b>Баллы поведения ${pt.t === 'm' && pt.i < NC ? 'в этом месяце' : 'сейчас'}: ${b === null ? '—' : b + ' из ' + S.ptsCap}</b><br><span class="note">` + (b === null ? (st.x ? 'У этого клиента баллы не считаются.' : 'Галочка «второй шанс» снята: считаем без баллов поведения.')
     : `+${S.ptsAdd} за каждый конец месяца с января 2024 с баллом от ${S.ptsMin} (без прибыли), не больше ${S.ptsCap}. ` + bpHist(c, pt) + (pt.t === 'm' && spentIn(c, pt.i) ? ` В этом месяце потрачено ${spentIn(c, pt.i)}: столько дней опоздания прикрыто.` : '')) +
     ` Тратятся, когда клиент опаздывает: 1 балл = 1 день на оплату без наказания (отгрузку не открывают). Пока баллов хватает, клиент жёлтый и срок не трогаем. За месяц с тратой +${S.ptsAdd} не начисляются.</span></div>`;
-  h += `<span class="big ${COLC[v[1]]}" style="background:var(--${COLC[v[1]]})">${Math.floor(v[0])}</span> из 100 · <b>${COLW[v[1]]}</b>`;
-  if (v[7]) h += `<div class="box" style="border-color:#1f5fbf"><b>Второй шанс${pt.t === 'm' && pt.i < NC ? '' : ' (можно использовать)'}:</b> ${esc(v[7])}. Без баллов поведения клиент был бы «всегда красным» с баллом ${Math.floor(v[8])}.</div>`;
-  if (v[4] & 16) h += `<div class="box warn"><b>Опаздывает под защитой баллов поведения:</b> отгрузка ждёт оплаты ${x[0]} дн. при сроке ${c.tm} дн. Баллы дают дни на оплату (1 балл = 1 день), поэтому клиент не красный, но и не выше жёлтого: балл не выше ${S.green - 1} (по частям было бы ${Math.floor(v[3])}).</div>`;
-  if (v[4] & 8) h += `<div class="box warn"><b>Испытательный месяц:</b> прошлый месяц клиент закрыл красным из-за опоздания (защиты баллами поведения не было). Поэтому сейчас он не выше жёлтого: балл не выше ${S.green - 1}; по частям было бы ${Math.floor(v[3])}. Зелёным станет после месяца без опоздания.</div>`;
+  h += `<span class="big ${COLC[v[1]]}" style="background:var(--${COLC[v[1]]})">${Math.round(v[0])}</span> из 100 · <b>${COLW[v[1]]}</b>`;
+  if (v[7]) h += `<div class="box" style="border-color:#1f5fbf"><b>Второй шанс${pt.t === 'm' && pt.i < NC ? '' : ' (можно использовать)'}:</b> ${esc(v[7])}. Без баллов поведения клиент был бы «всегда красным» с баллом ${Math.round(v[8])}.</div>`;
+  if (v[4] & 16) h += `<div class="box warn"><b>Опаздывает под защитой баллов поведения:</b> отгрузка ждёт оплаты ${x[0]} дн. при сроке ${c.tm} дн. Баллы дают дни на оплату (1 балл = 1 день), поэтому клиент не красный, но и не выше жёлтого: балл не выше ${S.green - 1} (по частям было бы ${Math.round(v[3])}).</div>`;
+  if (v[4] & 8) h += `<div class="box warn"><b>Испытательный месяц:</b> прошлый месяц клиент закрыл красным из-за опоздания (защиты баллами поведения не было). Поэтому сейчас он не выше жёлтого: балл не выше ${S.green - 1}; по частям было бы ${Math.round(v[3])}. Зелёным станет после месяца без опоздания.</div>`;
   const f = forced(c, v, x);
   if (f.length) h += `<div class="box warn"><b>Всегда красный:</b> ${f.join('; ')}. ${v[4] & 1 ? 'Долг старше ' + S.stuckDays + ' дн.: балл не выше ' + (S.red - 1) + '.' : 'Балл при этом не срезаем: он считается по частям.'}` +
     (pt.t === 'm' && pt.i < NC - 1 ? '<br><span class="note">Срок и лимит для всех месяцев одни: срок — базовый, лимит — из 1С на сегодня.</span>' : '') + '</div>';
@@ -251,8 +251,8 @@ function explain(k, pt) {
   if (v[6]) h += `<div class="box"><b>Сигнал «пошёл не туда»:</b> ${esc(v[6])}.</div>`;
   h += '<h3>Что изменилось</h3>';
   if (!pv) h += '<div class="note">Это первая оценка клиента в таблице — сравнивать не с чем.</div>';
-  else { const v0 = val(c, pv), d = Math.floor(v[0]) - Math.floor(v0[0]), w = whyChanged(c, pt, pv);
-    h += `<div>Было (${pfull(pv)}): <b>${Math.floor(v0[0])}</b>, ${COLW[v0[1]]}. Стало: <b>${Math.floor(v[0])}</b>, ${COLW[v[1]]} — ` +
+  else { const v0 = val(c, pv), d = Math.round(v[0]) - Math.round(v0[0]), w = whyChanged(c, pt, pv);
+    h += `<div>Было (${pfull(pv)}): <b>${Math.round(v0[0])}</b>, ${COLW[v0[1]]}. Стало: <b>${Math.round(v[0])}</b>, ${COLW[v[1]]} — ` +
       (d ? `<span class="${d > 0 ? 'up' : 'dn'}">${d > 0 ? 'вырос на ' : 'упал на '}${Math.abs(d)}</span>.` : 'без изменений.') + '</div>' +
       (w.length ? '<ul>' + w.map(s => '<li>' + s + '</li>').join('') + '</ul>' : '<div class="note">Части балла не изменились.</div>'); }
   h += `<h3>Числа клиента на эту дату</h3><div class="note">Долг ${usd(x[1])}${x[2] > 1 ? ', тара не возвращена: ' + x[2] + ' шт.' : ''} · срок ${c.nt ? 'не проверяем' : c.tm ? c.tm + ' дн.' : 'не задан'} · лимит в 1С сейчас ${c.nt ? 'не проверяем' : c.lm === 1 ? 'предоплата' : c.lm ? usd(c.lm) : 'не задан'}</div>`;

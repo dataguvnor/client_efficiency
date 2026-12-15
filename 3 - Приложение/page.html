@@ -564,8 +564,7 @@ function mdate(i) {
   if (i === NOW && PART) return ASOF.getDate() + ' ' + RUG[ASOF.getMonth()] + ' ' + ASOF.getFullYear();
   const y = +M[i].slice(0, 4), m = +M[i].slice(5); return new Date(y, m, 0).getDate() + ' ' + RUG[m - 1] + ' ' + y;
 }
-// Балл показываем с округлением вниз (64,7 → 64): иначе 64,7 выглядит как 65 и стоит не по ту сторону черты, что цвет
-const bal = s => Math.floor(s);
+const bal = s => Math.round(s);   // показ балла: до ближайшего целого (решение 15.12.2026; раньше — вниз). Цвет, пороги и +5 считаются по точному баллу
 const badge = (col, sc, big) => col === null || col === undefined ? '<span class="b n">—</span>' :
   `<span class="b ${CLS[col]}${big ? ' big' : ''}" title="${COLW[col]}"><i>${GL[col]}</i>${sc === undefined ? COLW[col] : bal(sc)}</span>`;
 const cell = (r, i, x = '') => r.col[i] === null ? `<span class="n ${x}" title="${mlab(i)}: не оценивался"></span>` :

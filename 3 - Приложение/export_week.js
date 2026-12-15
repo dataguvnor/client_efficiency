@@ -12,7 +12,7 @@ const i = E.NOW, out = [];
 E.CL.forEach((c, k) => {
   const r = E.RES[k]; if (r.col[i] === null) return;
   const v = E.V(c, i), w = E.fpick(r.col[i], E.FC[k]);
-  out.push({ n: c.n, m: c.m, mc: c.mc, mcn: c.mcn, grp: c.grp, over: !!r.over[i], col: r.col[i], sc: Math.floor(r.sc[i]), col3: i >= 3 ? r.col[i - 3] : null, sc3: i >= 3 && r.sc[i - 3] !== null ? Math.floor(r.sc[i - 3]) : null,
+  out.push({ n: c.n, m: c.m, mc: c.mc, mcn: c.mcn, grp: c.grp, over: !!r.over[i], col: r.col[i], sc: Math.round(r.sc[i]), col3: i >= 3 ? r.col[i - 3] : null, sc3: i >= 3 && r.sc[i - 3] !== null ? Math.round(r.sc[i - 3]) : null,
     mes: E.M.map((m, j) => j < i && m >= '2026-01' && r.sc[j] !== null ? [m, Math.floor(r.sc[j])] : null).filter(Boolean),   // концы месяцев 2026: балл (для баллов поведения)
     sig: r.sig[i], adv: E.ADV[k].kind, why: E.reasons(k), todo: E.todo(k), lim: E.limits(k), late: !!r.late[i], stuck: !!r.stuck[i],
     a: v.a, ld: c.ld === undefined ? null : c.ld, usual: r.usual[i], d: c.d[i], tr: v.tr, ok: v.ok, ep: Math.round(r.ep[i]), g3: E.pctOf(v.x3, v.y3), s6: c.s6,
