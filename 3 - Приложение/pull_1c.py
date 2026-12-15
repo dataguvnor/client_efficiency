@@ -55,6 +55,7 @@ def pull_window(d1, d2, org):
     dmv = collections.defaultdict(float)                        # (day, client) -> Dr - Cr 4000 (долг по дням — вкладка «История»)
     bon = collections.defaultdict(float); buyer = {}             # sale document -> otkat; sale document -> client
     ar2 = collections.defaultdict(float)                        # другая организация базы (Казахстан): (month, client, kind) -> Dr - Cr 4000
+    ri = collections.defaultdict(lambda: [0.0, 0.0])            # продажи по товарам, обе организации: (u|k, month, client, item) -> revenue, qty (цены 2024 во вкладке «Дебиторка»)
     n = 0
     for acc in (A4, A90, A91, A94):
         e = (f"{REG}/RecordsWithExtDimensions(StartPeriod=datetime'{d1}T00:00:00',EndPeriod=datetime'{d2}T23:59:59',"
@@ -62,6 +63,11 @@ def pull_window(d1, d2, org):
         r = get(e, {}, timeout=900); n += len(r)
         for x in r:
             if x.get('Active') is False: continue
+            if acc == A90:   # счёт 9000 по товарам — для обеих организаций
+                _o = 'u' if x.get('Организация_Key') == org else 'k'; _s = x['Сумма'] or 0; _m = x['Period'][:7]
+                if x['AccountCr_Key'] == A90 and x['AccountDr_Key'] != A99:
+                    _v = ri[(_o, _m, x.get('ExtDimensionCr2') or '', x.get('ExtDimensionCr3') or '')]; _v[0] += _s; _v[1] += x.get('КоличествоCr') or 0
+                if x['AccountDr_Key'] == A90 and x['AccountCr_Key'] != A99: ri[(_o, _m, x.get('ExtDimensionDr2') or '', x.get('ExtDimensionDr3') or '')][0] -= _s
             if x.get('Организация_Key') != org:
                 if acc == A4:   # вкладка «Дебиторка»: клиенты второй организации
                     k2, s2, mo2 = kind(rtype(x)), x['Сумма'] or 0, x['Period'][:7]
@@ -92,7 +98,7 @@ def pull_window(d1, d2, org):
     otk = collections.defaultdict(float)
     for (mo, rec), s in bon.items(): otk[(mo, buyer.get(rec, ''))] += s
     return dict(rev=[[*k, *v] for k, v in rev.items()], ar=[[*k, v] for k, v in ar.items()], deb=[[*k, v] for k, v in deb.items()],
-                otk=[[*k, v] for k, v in otk.items()], dmv=[[*k, v] for k, v in dmv.items()], ar2=[[*k, v] for k, v in ar2.items()], n=n)
+                otk=[[*k, v] for k, v in otk.items()], dmv=[[*k, v] for k, v in dmv.items()], ar2=[[*k, v] for k, v in ar2.items()], ri=[[*k, *v] for k, v in ri.items()], n=n)
 
 def windows(today):
     d = LIVE_FROM
@@ -112,7 +118,7 @@ def main():
         f = os.path.join(WIN, f'{d1}.json')
         if d2 < keep_before and os.path.exists(f):
             w = json.load(open(f, encoding='utf-8'))
-            if 'dmv' in w and 'ar2' in w: W.append(w); continue
+            if 'dmv' in w and 'ar2' in w and 'ri' in w: W.append(w); continue
         w = pull_window(d1, d2, org); w['to'] = str(d2)
         json.dump(w, open(f, 'w', encoding='utf-8')); W.append(w)
         print(f'  {d1}..{d2}: {w["n"]} records', flush=True)
@@ -155,6 +161,13 @@ def main():
               open(os.path.join(LIVE, 'dd.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     json.dump(rows([dict(Мес=mo, КодК=c, Продажи=R(v['П']), Оплаты=R(-v['О']), Движение=R(sum(v.values()))) for (mo, c), v in sorted(kz.items(), key=str) if c]),
               open(os.path.join(LIVE, 'ar_kz.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    ri = collections.defaultdict(lambda: [0.0, 0.0])
+    for w in W:
+        for o, mo, cl, item, r, qty in w.get('ri', []):
+            if code(cl): v = ri[(o, mo, code(cl), item)]; v[0] += r; v[1] += qty
+    json.dump(dict(rows=[[*k, R(v[0]), round(v[1], 3)] for k, v in sorted(ri.items()) if abs(v[0]) > 0.004 or v[1]],
+                   items={it: [category(it)[0], (N.get(it) or {}).get('Description', '')] for it in sorted({k[3] for k in ri})}),
+              open(os.path.join(LIVE, 'rev_items.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     # balance now and client cards
     bal = collections.defaultdict(float)
     end = (today + dt.timedelta(days=1)).isoformat()

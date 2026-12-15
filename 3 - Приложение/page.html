@@ -173,6 +173,7 @@ if (AT) atDay(DATA, AT);
 // Сегодня — готовый результат прогона, который weekly.py вписал в страницу (PTS, PGR, PUSED); если его нет (страницу собрал один score.py) или открыт день «Истории» — считаем здесь.
 const SIMP = !!AT || !PTS;
 let PT = SIMP ? {} : PTS, PG = SIMP ? {} : PGR, PU = SIMP ? {} : PUSED;
+let PHIST = null;   // история прогона для таблицы «Баллы по дням, месяцам и годам»: m — баллы на конец каждого месяца, s — потрачено за месяц, d — [баллы, списано] по дням за последние 100 дней
 /* =====================================================================================
    ПРАВИЛА. Эти числа можно менять на странице «⚙ Правила и настройки» (сохраняются в браузере).
    ===================================================================================== */
@@ -586,31 +587,34 @@ function simPoints() {
   const j0 = 0;   // с января 2024 (решение 14.12.2026): проверяем всю идею на прошлом, а не только с 2026 года
   const off = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2023, 9, 1)) / 864e5);
   const DAY = AT || DATA.asof.slice(0, 10), endOff = off(+DAY.slice(0, 4), +DAY.slice(5, 7), +DAY.slice(8, 10));
-  const st = CL.map(c => c.hx && c.mc ? { p: 0, gr: 0, sp: [], out: new Set() } : null);
+  const st = CL.map(c => c.hx && c.mc ? { p: 0, gr: 0, sp: [], out: new Set(), hm: [], hs: [], hd: {} } : null);
   const age = (sh, debt, end) => { if (debt <= 100) return 0; const tol = Math.min(100, 0.01 * debt); let left = debt, oldest = end;
     for (let q = sh.length - 1; q >= 0; q--) { const d = sh[q][0]; if (d > end) continue; if (left > tol) oldest = d; left -= Math.min(sh[q][1], left); if (left <= 0.005) break; }
     if (left > 0.005 && left > tol) oldest = 0; return end - oldest; };
   for (let j = j0; j <= NOW; j++) {
     const y = +M[j].slice(0, 4), m = +M[j].slice(5), nd = new Date(Date.UTC(y, m, 0)).getUTCDate(), a0 = off(y, m, 1), i = j + DATA.ev, mon = M[j];
     const last = Math.min(a0 + nd - 1, endOff);
-    CL.forEach((c, k) => { const s = st[k]; if (!s || c.nt || c.lm === 1 || !+S.termRed) { if (s) s.gr = 0; return; }
+    CL.forEach((c, k) => { const s = st[k]; if (s) s.hs[j] = 0; if (!s || c.nt || c.lm === 1 || !+S.termRed) { if (s) s.gr = 0; return; }
       const h = c.hx, dm = h.dm, T = (c.tm || +S.baseDays) + (+S.termPlus || 0); let debt = h.G[i - 1] || 0, q = 0;
       while (q < dm.length && dm[q][0] < a0) q++;
       for (let d = a0; d <= last; d++) {
         while (q < dm.length && dm[q][0] === d) debt += dm[q++][1];
         const late = Math.max(0, age(h.sh, debt, d) - T);
-        if (!late) { s.gr = 0; continue; }
+        if (!late) { s.gr = 0; if (d > endOff - 100) s.hd[d] = [s.p, 0]; continue; }
         if (late < s.gr) s.gr = late;
         const take = Math.min(s.p, late - s.gr);
-        if (take > 0) { s.p -= take; s.gr += take; s.sp.push([d, mon]); }
+        if (take > 0) { s.p -= take; s.gr += take; s.sp.push([d, mon]); s.hs[j] += take; }
         if (late > s.gr && s.gr) { s.out.add(mon); for (const e of s.sp) if (e[0] >= d - late) s.out.add(e[1]); }
+        if (d > endOff - 100) s.hd[d] = [s.p, s.gr];
       } });
     PU = {}; CL.forEach((c, k) => { const s = st[k]; if (!s) return; const ms = [...new Set(s.sp.map(e => e[1]))].filter(x => !s.out.has(x)); if (ms.length) PU[c.mc] = ms; });
     if (j < NOW) { const R = compute();   // месяц закрыт: +5 тем, кто закрыл его с баллом от 80 и баллы в нём не тратил
       CL.forEach((c, k) => { const s = st[k]; if (!s) return; const sc = R[k].sc[j];
         if (sc !== null && Math.floor(sc) >= S.ptsMin && s.p < S.ptsCap && !s.sp.some(e => e[1] === mon)) s.p += Math.min(S.ptsAdd, S.ptsCap - s.p); }); }
+    CL.forEach((c, k) => { const s = st[k]; if (s) s.hm[j] = s.p; });
   }
-  CL.forEach((c, k) => { const s = st[k]; if (!s) return; if (s.p) PT[c.mc] = s.p; if (s.gr) PG[c.mc] = s.gr; });
+  PHIST = { m: {}, s: {}, d: {}, end: endOff };
+  CL.forEach((c, k) => { const s = st[k]; if (!s) return; if (s.p) PT[c.mc] = s.p; if (s.gr) PG[c.mc] = s.gr; PHIST.m[c.mc] = s.hm; PHIST.s[c.mc] = s.hs; PHIST.d[c.mc] = s.hd; });
 }
 function recompute() {
   applyTerm();
@@ -635,6 +639,7 @@ function render() {
    Итог года — за выбранные месяцы: продажи и оплаты — сумма, долг и «не оплачено больше месяца» — среднее на конец месяца,
    дней продаж в долге = средний долг ÷ (продажи ÷ дней в периоде). */
 const MNAME = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const MGEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'], cap = s => s[0].toUpperCase() + s.slice(1);
 function arYear(A, y, m1, m2) {
   const ms = DATA.ar.m; let n = 0, s = 0, p = 0, d = 0, o = 0, days = 0;
   ms.forEach((mo, i) => { const mm = +mo.slice(5); if (+mo.slice(0, 4) !== y || mm < m1 || mm > m2) return; n++; s += A.s[i]; p += A.p[i]; d += A.d[i]; o += A.o[i]; days += new Date(Date.UTC(y, mm, 0)).getUTCDate(); });
@@ -645,7 +650,7 @@ function arView() {
   const R = DATA.ar; if (!R || !R.uz) return '<div class="card" style="margin-top:16px">Данных по дебиторке нет: пересоберите страницу (refresh.py).</div>';
   const scopes = [['all', 'Вместе'], ['uz', 'САМ ПЛАСТ (Узбекистан)'], ['kz', 'Казахстан Сам Пласт']].filter(x => R[x[0]]);
   if (!R[st.arS]) st.arS = R.all ? 'all' : 'uz';
-  const A = R[st.arS], years = [...new Set(R.m.map(x => +x.slice(0, 4)))], yl = years[years.length - 1];
+  const P24 = !!st.arP && !!R[st.arS + '24'], A0 = R[st.arS], A = P24 ? R[st.arS + '24'] : A0, years = [...new Set(R.m.map(x => +x.slice(0, 4)))], yl = years[years.length - 1];
   const lastM = Math.max(...R.m.filter(x => +x.slice(0, 4) === yl).map(x => +x.slice(5)));
   if (!st.arTo) { st.arFrom = 1; st.arTo = lastM; }
   const m1 = Math.min(st.arFrom, st.arTo), m2 = Math.max(st.arFrom, st.arTo);
@@ -661,18 +666,22 @@ function arView() {
   let h = `<h2 style="margin-top:16px">Дебиторская задолженность: год к году</h2>
   <div class="sub">Счёт 4000 «Покупатели», доллары, по закрытым месяцам 1С (последний — ${MNAME[lastM - 1]} ${yl}). Без Coca-Cola, Pepsi, Hydrolife и внутренних компаний группы — в том числе без карточки SAM PLAST KZ, чтобы не считать её продажи дважды.</div>
   <div class="chips">${scopes.map(([k, t]) => `<span class="chip${st.arS === k ? ' on' : ''}" data-ars="${k}">${t}</span>`).join('')}
-    <span style="margin-left:14px">Месяцы: ${sel('arFrom', m1)} — ${sel('arTo', m2)}</span></div>
+    <span style="margin-left:14px">Месяцы: ${sel('arFrom', m1)} — ${sel('arTo', m2)}</span>
+    ${R[st.arS + '24'] ? `<span style="margin-left:14px"></span><span class="chip${P24 ? '' : ' on'}" data-arp="0">В ценах каждого года</span><span class="chip${P24 ? ' on' : ''}" data-arp="1">В ценах 2024 года</span>` : ''}</div>
+  ${P24 ? `<div class="card warn" style="margin:0 0 12px"><b>В ценах 2024 года.</b> Каждая отгрузка пересчитана: количество × средняя цена этого товара за 2024 год. Так видно, что изменилось из-за объёма, а что — из-за цен. ` +
+    years.map(y => { const a0 = arYear(A0, y, m1, m2), a1 = arYear(A, y, m1, m2); return a0 && a1 && a1.s ? `${y}: цены ${Math.round(a0.s / a1.s * 100)}% к 2024` : ''; }).filter(Boolean).join(' · ') + '.</div>' : ''}
   <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
   <div class="card" style="flex:3 1 560px;margin:0"><h3 style="margin-top:0">Год к году, за месяцы ${per}</h3>
   <table><tr><th></th>${years.map((y, i) => `<th class="n">${y}${Y[i] ? ' · ' + Y[i].n + ' мес.' : ''}</th>`).join('')}<th class="n">Изменение ${yl} к ${yl - 1}</th></tr>` +
-    rows.map(([t, k, f, kind], ri) => `<tr${ri === 5 ? ' style="font-weight:600;background:var(--changed)"' : ''}><td>${t}</td>${Y.map(y => `<td class="n">${y && y[k] !== null ? f(y[k]) : '—'}</td>`).join('')}<td class="n">${chg(k, kind)}</td></tr>`).join('') + `</table></div>
-  <div class="card" style="flex:2 1 360px;margin:0"><h3 style="margin-top:0">Дней продаж в долге с начала года</h3>
-  <table><tr><th>С начала года по</th>${years.map(y => `<th class="n">${y}</th>`).join('')}</tr>` +
-    MNAME.map((n, i) => `<tr><td>${i ? 'Январь–' + n : 'Январь'}</td>${years.map(y => { const c = arYear(A, y, 1, i + 1); return `<td class="n">${c && c.n === i + 1 ? f1(c.dso) : '—'}</td>`; }).join('')}</tr>`).join('') + `</table></div></div>
+    rows.map(([t, k, f, kind], ri) => `<tr${ri === 5 ? ' style="font-weight:600;background:var(--changed)"' : ''}><td style="min-width:230px">${t}</td>${Y.map(y => `<td class="n">${y && y[k] !== null ? f(y[k]) : '—'}</td>`).join('')}<td class="n">${chg(k, kind)}</td></tr>`).join('') + `</table></div>
+  <div class="card" style="flex:2 1 360px;margin:0"><h3 style="margin-top:0">Дней продаж в долге ${m1 === 1 ? 'с начала года' : 'с ' + MGEN[m1 - 1]}</h3>
+  <table><tr><th style="white-space:nowrap">${m1 === 1 ? 'С начала года по' : 'С ' + MGEN[m1 - 1] + ' по'}</th>${years.map(y => `<th class="n">${y}</th>`).join('')}</tr>` +
+    MNAME.map((n, i) => i + 1 < m1 || i + 1 > m2 ? '' : `<tr><td style="white-space:nowrap">${i + 1 === m1 ? cap(MNAME[m1 - 1]) : cap(MNAME[m1 - 1]) + '–' + n}</td>${years.map(y => { const c = arYear(A, y, m1, i + 1); return `<td class="n">${c && c.n === i + 2 - m1 ? f1(c.dso) : '—'}</td>`; }).join('')}</tr>`).join('') + `</table></div></div>
   <div class="card"><div class="sub"><b>Как считается.</b> Продажи — документы «Продажа номенклатуры». Оплаты — касса и банк (за вычетом возвратов денег).
   Долг клиентов — сумма остатков тех, кто должен нам, на конец месяца; в итоге года — среднее по выбранным месяцам.
   Не оплачено больше месяца = остаток клиента на конец месяца минус отгрузки этого месяца (оплаты гасят самые старые отгрузки).
   Дней продаж в долге = средний долг ÷ (продажи за период ÷ дней в периоде): чем меньше, тем лучше; от роста продаж показатель не зависит.
+  «В ценах 2024 года»: цена 2024 — средняя цена товара за весь 2024 год (сумма продаж ÷ количество) по этим же клиентам; товар, которого в 2024 не продавали, пересчитан по изменению цен своей группы в том же месяце; долг собран из последних отгрузок клиента, каждая — по ценам 2024; оплаты и авансы пересчитаны тем же коэффициентом.
   Тара здесь считается в деньгах, как в 1С. Переключатель сверху: «САМ ПЛАСТ (Узбекистан)» — организация SAM PLAST, «Казахстан Сам Пласт» — вторая организация базы и её клиенты.</div></div>`;
   return h;
 }
@@ -1178,6 +1187,7 @@ function openClient(k) { if (st.client < 0) st.at = st.tab === 'test' && st.test
   st.from = st.client >= 0 ? st.from : st.tab; st.client = +k; render(); window.scrollTo(0, 0); }
 function wire() {
   document.querySelectorAll('.chip[data-ars]').forEach(e => e.onclick = () => { st.arS = e.dataset.ars; render(); });
+  document.querySelectorAll('.chip[data-arp]').forEach(e => e.onclick = () => { st.arP = +e.dataset.arp; render(); });
   ['arFrom', 'arTo'].forEach(id => { if ($(id)) $(id).onchange = () => { st[id] = +$(id).value; render(); }; });
   if ($('atGo')) { $('atGo').onclick = () => { const v = $('atDate').value; if (v) location.hash = 'at=' + v; }; if ($('atBack')) $('atBack').onclick = () => { location.hash = ''; }; }
   document.querySelectorAll('[data-k]').forEach(e => {

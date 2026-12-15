@@ -90,9 +90,9 @@ m['Клиент'] = m['КодК'].map(unit_of)
 # продажи, оплаты (касса и банк), долг (сумма остатков тех, кто должен нам), авансы, «не оплачено больше месяца» = остаток на конец месяца минус отгрузки этого месяца.
 # Три набора: uz — организация SAM PLAST; kz — вторая организация базы («Казахстан Сам Пласт», её клиенты в Казахстане); all — вместе.
 # Внутренние карточки (в том числе SAM PLAST KZ — иначе продажи посчитались бы дважды) и клиенты «не трогаем» (Coca-Cola, Pepsi, весь Hydrolife…) убраны везде.
-def _arm(g):
+def _arm(g, pre=False):
     g = g[g['Мес'] >= '2024-01'].copy()
-    g['d'] = g['Долг'].clip(lower=0); g['a'] = (-g['Долг']).clip(lower=0); g['o'] = (g['Долг'] - g['Продажи']).clip(lower=0)
+    if not pre: g['d'] = g['Долг'].clip(lower=0); g['a'] = (-g['Долг']).clip(lower=0); g['o'] = (g['Долг'] - g['Продажи']).clip(lower=0)
     g['n'] = (g['d'] > 1).astype(int); g['no'] = (g['o'] > 1).astype(int)
     t = g.groupby('Мес')[['Продажи', 'Оплаты', 'd', 'a', 'o', 'n', 'no']].sum().reindex([x for x in MONTHS if x >= '2024-01']).fillna(0)
     if FRAC < 1: t = t.iloc[:-1]
@@ -112,6 +112,49 @@ if os.path.exists(_kzh) and os.path.exists(_kzl):
     _k['Долг'] = _k.groupby('КодК')['Движение'].cumsum() + _k['КодК'].map(lambda c: _h['open'].get(c, 0))
     ARM['kz'] = _arm(_k); ARM['all'] = _arm(pd.concat([_uz, _k[['КодК', 'Мес', 'Продажи', 'Оплаты', 'Долг']]], ignore_index=True))
 else: print('WARNING: no data/ar_kz_hist.json - the receivables tab shows SAM PLAST only; run pull_daydebt.py once')
+# То же в ценах 2024 года (15.12.2026): каждая отгрузка = количество × средняя цена этого товара за 2024 год (сумма продаж ÷ количество по этим же клиентам).
+# Товар, которого в 2024 не продавали, — по изменению цен своей группы в том же месяце. Индекс клиента за месяц = выручка ÷ выручка в ценах 2024;
+# продажи и оплаты делим на него; долг собираем из последних отгрузок (каждая — по индексу своего месяца); авансы — по общему индексу месяца.
+_rih = os.path.join(DATA, 'rev_items_hist.json'); _ril = os.path.join(LIVE, 'rev_items.json')
+if 'kz' in ARM and os.path.exists(_rih) and os.path.exists(_ril):
+    _H = json.load(open(_rih, encoding='utf-8')); _L = json.load(open(_ril, encoding='utf-8')); _it = {**_H['items'], **_L['items']}
+    _R = [r for r in _H['rows'] if r[1] < LIVE_FROM] + [r for r in _L['rows'] if r[1] >= LIVE_FROM]
+    _R = [r for r in _R if r[2] in cards and r[2] not in internal]
+    _s24 = collections.defaultdict(lambda: [0.0, 0.0])
+    for o, mo, c, it, rv, q in _R:
+        if mo[:4] == '2024' and q > 0 and rv > 0: _s24[it][0] += rv; _s24[it][1] += q
+    P24 = {it: v[0] / v[1] for it, v in _s24.items() if v[1] > 0}
+    _g = collections.defaultdict(lambda: [0.0, 0.0]); _mi = collections.defaultdict(lambda: [0.0, 0.0])
+    for o, mo, c, it, rv, q in _R:
+        if it in P24 and q > 0 and rv > 0:
+            for d_ in (_g[((_it.get(it) or ['Прочее'])[0], mo)], _mi[mo]): d_[0] += rv; d_[1] += q * P24[it]
+    GI = {k: v[0] / v[1] for k, v in _g.items() if v[1] > 0}; MI = {k: v[0] / v[1] for k, v in _mi.items() if v[1] > 0}
+    _cm = collections.defaultdict(lambda: [0.0, 0.0])
+    for o, mo, c, it, rv, q in _R:
+        v = _cm[(o, c, mo)]; v[0] += rv
+        v[1] += q * P24[it] if it in P24 and q > 0 else rv / (GI.get(((_it.get(it) or ['Прочее'])[0], mo)) or MI.get(mo) or 1.0)
+    def _idx(o, c, mo):
+        v = _cm.get((o, c, mo)); x = v[0] / v[1] if v and v[0] > 0 and v[1] > 0 else None
+        return x if x and 0.4 < x < 2.5 else MI.get(mo) or MI.get('2024-01') or 1.0   # нет продаж по товарам или странный индекс — общий индекс месяца
+    def _defl(df, o):
+        out = []
+        for c, g in df.groupby('КодК'):
+            g = g.sort_values('Мес'); ms = list(g['Мес']); S = list(g['Продажи']); Pm = list(g['Оплаты']); Dl = list(g['Долг'])
+            ix = [_idx(o, c, mo) for mo in ms]
+            for i, mo in enumerate(ms):
+                if mo < '2024-01': continue
+                debt = max(Dl[i], 0.0); left = debt; d24 = 0.0; cur = 0.0; j = i; last = ix[i]
+                while left > 0.005 and j >= 0:
+                    t = min(max(S[j], 0.0), left); d24 += t / ix[j]; left -= t; last = ix[j]
+                    if j == i: cur = t / ix[j]
+                    j -= 1
+                d24 += left / last
+                out.append(dict(Мес=mo, Продажи=S[i] / ix[i], Оплаты=Pm[i] / ix[i], d=d24, a=max(-Dl[i], 0.0) / (MI.get(mo) or 1.0), o=d24 - cur if debt > S[i] else 0.0))
+        t = pd.DataFrame(out); t['n'] = (t['d'] > 1).astype(int); t['no'] = (t['o'] > 1).astype(int); return t
+    _u24 = _defl(_uz, 'u'); _k24 = _defl(_k[['КодК', 'Мес', 'Продажи', 'Оплаты', 'Долг']], 'k')
+    ARM['uz24'] = _arm(_u24, True); ARM['kz24'] = _arm(_k24, True); ARM['all24'] = _arm(pd.concat([_u24, _k24], ignore_index=True), True)
+    print('receivables in 2024 prices: items with a 2024 price', len(P24), 'of', len(_it), '| price index Nov 2026', round(MI.get('2026-11', 0), 3), flush=True)
+else: print('NOTE: no data/rev_items_hist.json - the receivables tab has no 2024-prices option; run pull_daydebt.py once')
 m['ДолгТ'] = np.where(m['КодК'].isin(TARA), m['Долг'], 0.0)
 # Тару считаем в штуках, а не в деньгах (решение 11.12.2026): ящик в 1С идёт по залоговой цене TARA_PRICE, поэтому
 # штуки = остаток карточки «Тара» ÷ цена. В долг, продажи, оплаты и выручку клиента деньги карточек «Тара» не входят.
