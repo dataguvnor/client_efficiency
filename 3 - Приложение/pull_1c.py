@@ -54,13 +54,20 @@ def pull_window(d1, d2, org):
     deb = collections.defaultdict(float)                        # (day, client) -> Dr 4000 not from 4000
     dmv = collections.defaultdict(float)                        # (day, client) -> Dr - Cr 4000 (долг по дням — вкладка «История»)
     bon = collections.defaultdict(float); buyer = {}             # sale document -> otkat; sale document -> client
+    ar2 = collections.defaultdict(float)                        # другая организация базы (Казахстан): (month, client, kind) -> Dr - Cr 4000
     n = 0
     for acc in (A4, A90, A91, A94):
         e = (f"{REG}/RecordsWithExtDimensions(StartPeriod=datetime'{d1}T00:00:00',EndPeriod=datetime'{d2}T23:59:59',"
              f"Condition='AccountDr_Key eq guid''{acc}'' or AccountCr_Key eq guid''{acc}''')")
         r = get(e, {}, timeout=900); n += len(r)
         for x in r:
-            if x.get('Active') is False or x.get('Организация_Key') != org: continue
+            if x.get('Active') is False: continue
+            if x.get('Организация_Key') != org:
+                if acc == A4:   # вкладка «Дебиторка»: клиенты второй организации
+                    k2, s2, mo2 = kind(rtype(x)), x['Сумма'] or 0, x['Period'][:7]
+                    if x['AccountDr_Key'] == A4 and 'Контрагенты' in (x.get('ExtDimensionDr1_Type') or ''): ar2[(mo2, x['ExtDimensionDr1'], k2)] += s2
+                    if x['AccountCr_Key'] == A4 and 'Контрагенты' in (x.get('ExtDimensionCr1_Type') or ''): ar2[(mo2, x['ExtDimensionCr1'], k2)] -= s2
+                continue
             mo, day, s = x['Period'][:7], x['Period'][:10], x['Сумма'] or 0
             dr, cr = x['AccountDr_Key'], x['AccountCr_Key']
             if acc == A4:
@@ -85,7 +92,7 @@ def pull_window(d1, d2, org):
     otk = collections.defaultdict(float)
     for (mo, rec), s in bon.items(): otk[(mo, buyer.get(rec, ''))] += s
     return dict(rev=[[*k, *v] for k, v in rev.items()], ar=[[*k, v] for k, v in ar.items()], deb=[[*k, v] for k, v in deb.items()],
-                otk=[[*k, v] for k, v in otk.items()], dmv=[[*k, v] for k, v in dmv.items()], n=n)
+                otk=[[*k, v] for k, v in otk.items()], dmv=[[*k, v] for k, v in dmv.items()], ar2=[[*k, v] for k, v in ar2.items()], n=n)
 
 def windows(today):
     d = LIVE_FROM
@@ -105,7 +112,7 @@ def main():
         f = os.path.join(WIN, f'{d1}.json')
         if d2 < keep_before and os.path.exists(f):
             w = json.load(open(f, encoding='utf-8'))
-            if 'dmv' in w: W.append(w); continue
+            if 'dmv' in w and 'ar2' in w: W.append(w); continue
         w = pull_window(d1, d2, org); w['to'] = str(d2)
         json.dump(w, open(f, 'w', encoding='utf-8')); W.append(w)
         print(f'  {d1}..{d2}: {w["n"]} records', flush=True)
@@ -124,7 +131,7 @@ def main():
         c = ('Преформа' if v == 'Преформа' else 'Ручка' if v == 'Ручка' else 'Колпачки') if g == 'Продукция' else 'Сырье' if g == 'Сырье' else 'Прочее'
         return c, float(it.get('Вес') or 0), u
     code = lambda ref: (K.get(ref) or {}).get('Code')
-    rev = collections.defaultdict(lambda: [0.0, 0.0, 0.0]); ar = collections.defaultdict(lambda: collections.defaultdict(float)); deb = collections.defaultdict(float); otk = collections.defaultdict(float); dmv = collections.defaultdict(float)
+    rev = collections.defaultdict(lambda: [0.0, 0.0, 0.0]); ar = collections.defaultdict(lambda: collections.defaultdict(float)); deb = collections.defaultdict(float); otk = collections.defaultdict(float); dmv = collections.defaultdict(float); kz = collections.defaultdict(lambda: collections.defaultdict(float))
     for w in W:
         for mo, cl, item, r, c, qty in w['rev']:
             ct, wt, u = category(item); v = rev[(mo, code(cl), ct)]
@@ -133,6 +140,7 @@ def main():
         for day, cl, s in w['deb']: deb[(day, code(cl))] += s
         for mo, cl, s in w.get('otk', []): otk[(mo, code(cl) or '')] += s
         for day, cl, s in w.get('dmv', []): dmv[(day, code(cl))] += s
+        for mo, cl, k, s in w.get('ar2', []): kz[(mo, code(cl))][k] += s
     R = lambda x: round(x, 2)
     rows = lambda x: dict(rows=x, row_count=len(x))
     json.dump(rows([dict(Мес=mo + '-01T00:00:00', КодК=c, Кат=ct, Выручка=R(v[0]), Себест=R(v[1]), Тонн=round(v[2], 6)) for (mo, c, ct), v in sorted(rev.items(), key=str)]),
@@ -145,6 +153,8 @@ def main():
               open(os.path.join(LIVE, 'otkat.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     json.dump(rows([dict(День=day, КодК=c, Дв=R(s)) for (day, c), s in sorted(dmv.items(), key=str) if c and abs(s) > 0.004]),
               open(os.path.join(LIVE, 'dd.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    json.dump(rows([dict(Мес=mo, КодК=c, Продажи=R(v['П']), Оплаты=R(-v['О']), Движение=R(sum(v.values()))) for (mo, c), v in sorted(kz.items(), key=str) if c]),
+              open(os.path.join(LIVE, 'ar_kz.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     # balance now and client cards
     bal = collections.defaultdict(float)
     end = (today + dt.timedelta(days=1)).isoformat()

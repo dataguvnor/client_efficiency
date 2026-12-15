@@ -7,7 +7,7 @@ global.document = { querySelectorAll: () => [], getElementById: id => ['src', 'm
 global.localStorage = { getItem: () => null, setItem() {} };
 global.window = { scrollTo() {}, addEventListener() {} }; global.innerWidth = 1200;
 global.location = { hash: '' }; global.history = { back() {} };
-const E = new Function(script + '\n;return {RES, FC, CL, NOW, S, M, DATA, ADV, termDay, dayRu, fpick, fsay, limits, todo, reasons, pctOf, V};')();
+const E = new Function(script + '\n;return {RES, FC, CL, NOW, S, M, DATA, ADV, termDay, dayRu, fpick, fsay, limits, todo, reasons, pctOf, V, PT, PG, PU};')();
 const i = E.NOW, out = [];
 E.CL.forEach((c, k) => {
   const r = E.RES[k]; if (r.col[i] === null) return;
@@ -18,5 +18,5 @@ E.CL.forEach((c, k) => {
     a: v.a, ld: c.ld === undefined ? null : c.ld, usual: r.usual[i], d: c.d[i], tr: v.tr, ok: v.ok, ep: Math.round(r.ep[i]), g3: E.pctOf(v.x3, v.y3), s6: c.s6,
     fc: w ? { to: w.to, p: w.p, txt: E.fsay(r.col[i], w) } : null });
 });
-fs.writeFileSync(process.argv[3], JSON.stringify({ month: E.M[i], asof: E.DATA.asof, base: E.DATA.base || null, useProfit: +E.S.useProfit ? 1 : 0, H: E.S.H, cut: E.S.cut, raiseT: E.S.raiseT, baseYear: E.S.baseYear, tMonths: E.S.tMonths, ptsMin: E.S.ptsMin, ptsAdd: E.S.ptsAdd, ptsCap: E.S.ptsCap, tday: E.termDay().now, tnext: E.dayRu(E.termDay().d), maxTerm: E.S.maxTerm, rows: out }));
+fs.writeFileSync(process.argv[3], JSON.stringify({ month: E.M[i], asof: E.DATA.asof, base: E.DATA.base || null, useProfit: +E.S.useProfit ? 1 : 0, H: E.S.H, cut: E.S.cut, raiseT: E.S.raiseT, baseYear: E.S.baseYear, tMonths: E.S.tMonths, ptsMin: E.S.ptsMin, ptsAdd: E.S.ptsAdd, ptsCap: E.S.ptsCap, tday: E.termDay().now, tnext: E.dayRu(E.termDay().d), maxTerm: E.S.maxTerm, pts: E.PT || {}, gr: E.PG || {}, used: E.PU || {}, rows: out }));
 console.log('exported', out.length);

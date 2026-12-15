@@ -107,15 +107,15 @@ def pts_settle(pl, rows):
     return n
 def pts_save(pl):
     tmpf = PTF + '.tmp'; json.dump(pl, open(tmpf, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmpf, PTF)
-_started = PL is None
-E0 = export(); PL = PL or {'me': {}, 'pts': {}, 'log': {}}
-_spent = pts_settle(PL, E0['rows'])   # сначала списываем дни опоздания,
-PL = pts_earn(E0['rows'], E0)              # потом начисляем за закрытые месяцы: за месяц с тратой +5 не даём
-embed('PTS', json.dumps(PL['pts'], ensure_ascii=False, separators=(',', ':')))
-embed('PGR', json.dumps(PL['gr'], ensure_ascii=False, separators=(',', ':')))
-_used = {mc: sorted({e[0][:7] for e in lg if e[1] < 0} - set(PL['out'].get(mc, []))) for mc, lg in PL['log'].items()}
-embed('PUSED', json.dumps({mc: v for mc, v in _used.items() if v}, ensure_ascii=False, separators=(',', ':')))   # месяцы, когда баллов хватило на опоздание: после них нет испытательного месяца
-print('behaviour points:', sum(1 for v in PL['pts'].values() if v), 'cards with points;', _spent, 'cards charged for late days', len(PL['gr']), 'in grace or out of days' + ('; counted from scratch' if _started else ''))
+# Баллы поведения — один расчёт (решение 15.12.2026): страница сама прогоняет их по дням с января 2024 (simPoints в page.html) —
+# один и тот же результат на любом компьютере и для любого дня «Истории». Сюда приходит готовый результат на сегодня, вписываем его в страницу.
+# Журнал data/live/points.json больше не ведётся (файл не трогаем; функции pts_earn / pts_settle выше оставлены для справки).
+for _n in ('PTS', 'PGR', 'PUSED'): embed(_n, 'null')   # чтобы страница посчитала заново, а не взяла вписанное в прошлый раз
+E0 = export()
+embed('PTS', json.dumps(E0['pts'], ensure_ascii=False, separators=(',', ':')))
+embed('PGR', json.dumps(E0['gr'], ensure_ascii=False, separators=(',', ':')))
+embed('PUSED', json.dumps(E0['used'], ensure_ascii=False, separators=(',', ':')))   # месяцы, когда баллов хватило на опоздание: после них нет испытательного месяца
+print('behaviour points (replay from Jan 2024):', sum(1 for v in E0['pts'].values() if v), 'cards with points;', len(E0['gr']), 'charged for the current lateness')
 if not os.path.exists(WK):
     E0 = export()
     snap = {x['mc']: {k: x['lim'][k] for k in SNAPK}
@@ -131,7 +131,6 @@ if _new:   # клиент, которого не было в понедельн�
     _snap.update(_new); json.dump(_snap, open(WK, 'w', encoding='utf-8'), ensure_ascii=False)
     embed('WEEKP', json.dumps(_snap, ensure_ascii=False, separators=(',', ':')).replace('</', '<' + chr(92) + '/'))
     print('week proposal: added', len(_new), 'cards'); E = export(); R = E['rows']
-pts_save(PL)
 RUG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
 DAY = f'{today.day} {RUG[today.month - 1]} {today.year}'
 COLW = ['красный', 'жёлтый', 'зелёный']; GL = ['✕', '!', '✓']

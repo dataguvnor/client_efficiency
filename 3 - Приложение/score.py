@@ -86,6 +86,32 @@ bad = [(v, cards[c].get('ОстСейчас', 0)) for c, v in now.items() if abs
 RECON = dict(cards=len(bad), usd=round(sum(abs(v - b) for v, b in bad), 2))
 print('reconciliation with 1C balance:', RECON, flush=True)
 m['Клиент'] = m['КодК'].map(unit_of)
+# Дебиторка по месяцам — вкладка «Дебиторка» (15.12.2026, просьба финансового директора). По карточкам 1С, только закрытые месяцы с января 2024:
+# продажи, оплаты (касса и банк), долг (сумма остатков тех, кто должен нам), авансы, «не оплачено больше месяца» = остаток на конец месяца минус отгрузки этого месяца.
+# Три набора: uz — организация SAM PLAST; kz — вторая организация базы («Казахстан Сам Пласт», её клиенты в Казахстане); all — вместе.
+# Внутренние карточки (в том числе SAM PLAST KZ — иначе продажи посчитались бы дважды) и клиенты «не трогаем» (Coca-Cola, Pepsi, весь Hydrolife…) убраны везде.
+def _arm(g):
+    g = g[g['Мес'] >= '2024-01'].copy()
+    g['d'] = g['Долг'].clip(lower=0); g['a'] = (-g['Долг']).clip(lower=0); g['o'] = (g['Долг'] - g['Продажи']).clip(lower=0)
+    g['n'] = (g['d'] > 1).astype(int); g['no'] = (g['o'] > 1).astype(int)
+    t = g.groupby('Мес')[['Продажи', 'Оплаты', 'd', 'a', 'o', 'n', 'no']].sum().reindex([x for x in MONTHS if x >= '2024-01']).fillna(0)
+    if FRAC < 1: t = t.iloc[:-1]
+    return dict(s=[round(x) for x in t['Продажи']], p=[round(x) for x in t['Оплаты']], d=[round(x) for x in t['d']], a=[round(x) for x in t['a']],
+                o=[round(x) for x in t['o']], n=[int(x) for x in t['n']], no=[int(x) for x in t['no']])
+_uz = m[['КодК', 'Мес', 'Продажи', 'Оплаты', 'Долг']]
+ARM = dict(m=[x for x in MONTHS if x >= '2024-01'][:-1 if FRAC < 1 else None], uz=_arm(_uz))
+_kzh = os.path.join(DATA, 'ar_kz_hist.json'); _kzl = os.path.join(LIVE, 'ar_kz.json')
+if os.path.exists(_kzh) and os.path.exists(_kzl):
+    _h = json.load(open(_kzh, encoding='utf-8'))
+    _r = [x for x in _h['rows'] if x['Мес'][:7] < LIVE_FROM] + [x for x in rows(_kzl) if x['Мес'][:7] >= LIVE_FROM]
+    _k = pd.DataFrame([x for x in _r if x['КодК'] in cards and x['КодК'] not in internal] or [dict(Мес='2024-01', КодК='-', Продажи=0, Оплаты=0, Движение=0)])
+    _k['Мес'] = _k['Мес'].str[:7]
+    _mm = [x for x in MONTHS if x >= '2024-01']
+    _cs = sorted(set(_k['КодК']) | {c for c in _h['open'] if c in cards and c not in internal})
+    _k = _k.groupby(['КодК', 'Мес'])[['Продажи', 'Оплаты', 'Движение']].sum().reindex(pd.MultiIndex.from_product([_cs, _mm], names=['КодК', 'Мес'])).fillna(0).reset_index()
+    _k['Долг'] = _k.groupby('КодК')['Движение'].cumsum() + _k['КодК'].map(lambda c: _h['open'].get(c, 0))
+    ARM['kz'] = _arm(_k); ARM['all'] = _arm(pd.concat([_uz, _k[['КодК', 'Мес', 'Продажи', 'Оплаты', 'Долг']]], ignore_index=True))
+else: print('WARNING: no data/ar_kz_hist.json - the receivables tab shows SAM PLAST only; run pull_daydebt.py once')
 m['ДолгТ'] = np.where(m['КодК'].isin(TARA), m['Долг'], 0.0)
 # Тару считаем в штуках, а не в деньгах (решение 11.12.2026): ящик в 1С идёт по залоговой цене TARA_PRICE, поэтому
 # штуки = остаток карточки «Тара» ÷ цена. В долг, продажи, оплаты и выручку клиента деньги карточек «Тара» не входят.
@@ -272,7 +298,7 @@ for p in older_days[:-90]: os.remove(p)            # храним 90 дней
 
 # ---------- 6. Страница ----------
 _tmp = _thf + '.tmp'; json.dump(TH, open(_tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(_tmp, _thf)
-data = dict(asof=META['asof'], m0=MONTHS[0], ev=EV, hx=int(HAS_DD), base=BASE_T['label'] if BASE_T else None, months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
+data = dict(asof=META['asof'], m0=MONTHS[0], ev=EV, hx=int(HAS_DD), ar=ARM, base=BASE_T['label'] if BASE_T else None, months=MONTHS[EV:], partial=FRAC < 1, recon=RECON, fields=FIELDS, breaks=BREAKS,
             clients=clients, quiet=quiet, built=dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S'))
 js = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
 html = open(os.path.join(HERE, 'page.html'), encoding='utf-8').read().replace('/*DATA*/null', js)

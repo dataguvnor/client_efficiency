@@ -79,12 +79,12 @@ if not all(os.path.exists(p) for p in need):
              f'Запасной путь — архив «{ZIPNAME}» от владельца проекта: python setup.py --data ПУТЬ')
     print('OK  история собрана из 1С')
 
-DDH = os.path.join(ROOT, 'data', 'dd_hist.json')
-if not os.path.exists(DDH):
-    step('4в. Долг по дням с января 2024 — для вкладки «История» (около 10 минут; повторный запуск продолжает с места остановки)')
+DDH = os.path.join(ROOT, 'data', 'dd_hist.json'); KZH = os.path.join(ROOT, 'data', 'ar_kz_hist.json')
+if not os.path.exists(DDH) or not os.path.exists(KZH):
+    step('4в. Долг по дням с января 2024 и вторая организация (Казахстан) — для вкладок «История» и «Дебиторка» (около 10 минут; повторный запуск продолжает с места остановки)')
     code, out = run([PY, 'pull_daydebt.py'], timeout=2 * 3600)
     print(out[-600:])
-    if code or not os.path.exists(DDH): stop('долг по дням не собрался — см. сообщение выше. Запустите python setup.py ещё раз: прочитанное сохранено.')
+    if code or not os.path.exists(DDH) or not os.path.exists(KZH): stop('долг по дням не собрался — см. сообщение выше. Запустите python setup.py ещё раз: прочитанное сохранено.')
     print('OK  долг по дням собран')
 
 step('5. Выгрузка из 1С и сборка страницы (около минуты)')
