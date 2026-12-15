@@ -16,7 +16,7 @@ const CONST = (src, name, val) => src.replace(new RegExp('^const ' + name + ' = 
 function run(data, useProfit, pts) {       // правила страницы на данных data; pts — {PTS, PGR}: баллы поведения на этот день (null — страница считает прогон сама)
   SET = useProfit ? JSON.stringify({ useProfit: 1 }) : null;
   let src = data === DATA ? script : script.replace(m[0], () => 'const DATA = ' + JSON.stringify(data) + ';');
-  if (pts !== undefined) { src = CONST(src, 'PTS', pts ? pts.PTS : null); src = CONST(src, 'PGR', pts ? pts.PGR : null); }
+  if (pts !== undefined) { src = CONST(src, 'PTS', pts ? pts.PTS : null); src = CONST(src, 'PGR', pts ? pts.PGR : null); if (pts && pts.PUSED) src = CONST(src, 'PUSED', pts.PUSED); }
   return new Function(src + '\n;return {RES, CL, N, M, NOW, S, BR, PUSED, PTS, PT, PG, PU, PHIST};')();
 }
 const r1 = x => x === null || x === undefined ? null : Math.round(x * 10) / 10;
@@ -31,6 +31,8 @@ const inputs = (o, k, i) => {              // числа, из которых п
 };
 // Баллы поведения — единый прогон с января 2024 (simPoints страницы): запускаем его здесь один раз (без прибыли), берём историю по месяцам и дням.
 const A = run(DATA, 0, null), PH = A.PHIST, B = run(DATA, 1, { PTS: A.PT, PGR: A.PG }), N = A.N, S = A.S;
+// Тот же расчёт без баллов поведения (галочка «второй шанс» снята): защиты нет ни у кого, опоздал — сразу красный.
+const NOP = { PTS: {}, PGR: {}, PUSED: {} }, A0 = run(DATA, 0, NOP), B0 = run(DATA, 1, NOP);
 const wt = v => +v.S.useProfit ? [v.S.wP, v.S.wE, v.S.wG, v.S.wR, v.S.wT] : [v.S.wP0, 0, v.S.wG0, v.S.wR0, v.S.wT0];   // веса частей: свой набор без прибыли, как на странице
 const sum = v => wt(v).reduce((a, b) => a + b, 0);
 const mx = v => { const s = sum(v), [p, e, g, r, t] = wt(v); return { ht: [p, e, g, r, t].map(w => r1(w * 100 / s)), no: [p + t, e, g, r, 0].map(w => r1(w * 100 / s)) }; };
@@ -44,7 +46,7 @@ A.CL.forEach((c, k) => {
   const bp = A.M.map((x, i) => !hm || i >= closed ? null : hm[i] ?? null);   // баллы на конец закрытого месяца (после +5 за него)
   const bs = A.M.map((x, i) => !hs ? 0 : hs[i] || 0);                       // потрачено за месяц (1 балл = 1 день опоздания)
   out.clients.push({ n: c.n, m: c.m || '', mc: c.mc || '', ht: c.ht ? 1 : 0, tm: c.tm || S.baseDays, tm0: c.tm ? 0 : 1, lm: c.lm || 0, nt: c.nt ? 1 : 0, bp, bs, bpn: c.mc ? A.PT[c.mc] || 0 : null, bpd: [],
-    inp: A.M.map((x, i) => inputs(A, k, i)), v: [A.M.map((x, i) => pack(A, k, i)), A.M.map((x, i) => pack(B, k, i))], dinp: [], dv: [[], []] });
+    inp: A.M.map((x, i) => inputs(A, k, i)), v: [A.M.map((x, i) => pack(A, k, i)), A.M.map((x, i) => pack(B, k, i))], vn: [A.M.map((x, i) => pack(A0, k, i)), A.M.map((x, i) => pack(B0, k, i))], dinp: [], dv: [[], []], dvn: [[], []] });
 });
 const idx = new Map(out.clients.map((c, k) => [c.n, k]));
 const dir = process.argv[3];
@@ -56,9 +58,9 @@ for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => /^\d{4}-\d\
       DATA.fields.forEach((fl, j) => { c2[fl] = c[fl].slice(0, i + 1); c2[fl][i] = v ? v[j] : null; }); return c2; }) });
   const off = Math.round((Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)) - Date.UTC(2023, 9, 1)) / 864e5), P = { PTS: {}, PGR: {} };   // баллы поведения на этот день — из того же прогона
   DATA.clients.forEach(c => { if (!c.mc) return; const d = (PH.d[c.mc] || {})[off], hm = PH.m[c.mc] || [], p = d ? d[0] : (i > 0 ? hm[i - 1] : 0) || 0; if (p) P.PTS[c.mc] = p; if (d && d[1]) P.PGR[c.mc] = d[1]; });
-  const a = run(data, 0, P), b = run(data, 1, P);
+  const a = run(data, 0, P), b = run(data, 1, P), a0 = run(data, 0, NOP), b0 = run(data, 1, NOP);
   out.days.push(day); out.dayAsof.push(J.asof); out.cntD.push(a.RES.filter(r => r.sc[i] !== null).length);
-  a.CL.forEach((c, k) => { const o = out.clients[idx.get(c.n)]; o.dinp.push(inputs(a, k, i)); o.dv[0].push(pack(a, k, i)); o.dv[1].push(pack(b, k, i)); o.bpd.push(c.mc ? P.PTS[c.mc] || 0 : null); });
+  a.CL.forEach((c, k) => { const o = out.clients[idx.get(c.n)]; o.dinp.push(inputs(a, k, i)); o.dv[0].push(pack(a, k, i)); o.dv[1].push(pack(b, k, i)); o.dvn[0].push(pack(a0, k, i)); o.dvn[1].push(pack(b0, k, i)); o.bpd.push(c.mc ? P.PTS[c.mc] || 0 : null); });
 }
 fs.writeFileSync(process.argv[4], JSON.stringify(out));
 const cnt = [0, 0, 0]; A.RES.forEach(r => r.col[A.NOW] !== null && cnt[r.col[A.NOW]]++);

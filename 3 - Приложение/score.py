@@ -47,6 +47,12 @@ internal = {c for c, r in cards.items() if r['ТипК'] == 'Внутренни�
 # SAM PLAST KZ в 1С и так «Внутренний». Считаем их как внутренние компании: в расчёт и в места среди клиентов не попадают.
 HANDS_OFF = set(MANUAL['Coca-Cola (все юрлица)'] + MANUAL['International Beverages Tashkent (Pepsi)'] + MANUAL['Hydrolife (все карточки)']) | {'000000285', '000001035', '000000899', '000000690', '000000175', '000000136'}   # последние три — решение 11.12.2026 (на сервере были в data/exclude_cards.json)
 internal |= HANDS_OFF & set(cards)
+# Ещё исключённые карточки — необязательный файл data/exclude_cards.json (в git не попадает): список кодов карточек 1С или словарь {код: пояснение}.
+# Считаются как внутренние: их нет на странице, в Excel, письмах и Telegram.
+_exf = os.path.join(DATA, 'exclude_cards.json')
+if os.path.exists(_exf):
+    _ex = json.load(open(_exf, encoding='utf-8')); _ex = _ex.get('cards', _ex) if isinstance(_ex, dict) else _ex
+    EXCL = {str(c) for c in _ex} & set(cards); internal |= EXCL; print('exclude_cards.json:', len(EXCL), 'cards excluded')
 # карточки тары: ящики, которые клиент должен вернуть («(Тара)», «Тара» в конце имени; у Coca-Cola — COCA COLA (Ургенч))
 TARA = {c for c in cards if re.search(r'(\(Тара\)|Тара)\s*$', cards[c]['Имя'].strip(), flags=re.I)} | {'000000220'}
 # срок оплаты и лимит из карточки 1С (правило группы главнее карточки); у кого не проверяем срок
