@@ -18,7 +18,7 @@ html = open(os.path.join(SC, 'Профиль клиентов.html'), encoding='
 D = json.loads(re.search(r'^const DATA = (.*?);\s*$', html, re.M).group(1))
 M, CL, BR, FL = D['months'], D['clients'], D['breaks'], D['fields']; N = len(M)
 S = dict(wP=35, wE=0, wG=20, wR=10, wT=5, taraFull=30, taraZero=180, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1, cutStep=10, capStep=10, capMin=9, loyalM=12, loyalUp=10, ptsCap=20, newM=6, newUsd=100000)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, cut=20, cutL=5, raiseL=5, raiseT=20, maxTerm=62, capM=3, baseDays=30, ordN=1, cutStep=10, capStep=0, capMin=9, loyalM=12, loyalUp=10, ptsCap=20, newM=6, newUsd=100000)
 lin = lambda x, a, b: max(0.0, min(1.0, (x - a) / (b - a)))
 r100 = lambda x: math.floor(x / 1000 + 0.5) * 1000 if x >= 10000 else math.floor(x / 100 + 0.5) * 100   # как Math.round на странице: ровно половина — вверх (round() в Python округлил бы $450 до $400)
 up100 = lambda x: math.ceil(x / 1000) * 1000 if x >= 10000 else math.ceil(x / 100) * 100
@@ -63,8 +63,8 @@ def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None, G=0):   # G — 
     L_ = 0 if c['nt'] else max(0, a - T0); X_ = max(0, L_ - (0 if cur == 1 else G))   # срок не задан — 30 дн.; X_ — дней опоздания без защиты
     late = X_ > 0; gr = L_ > 0 and X_ == 0
     over = not c['nt'] and (dl > cur if cur > 1 else cur == 1 and dl > 100)
-    stuck = o180 >= S['minUsd'] or late or over
-    cap = max(S['capMin'], S['red'] - 1 - S['capStep'] * (math.ceil(X_ / S['cutStep']) - 1)) if late else S['red'] - 1 if stuck else S['green'] - 1 if gr else None   # 49, 39, 29, 19, 9; под защитой — 69
+    stuck0 = o180 >= S['minUsd']; stuck = stuck0 or late or over
+    cap = S['red'] - 1 if stuck0 else None if stuck else S['green'] - 1 if gr else None   # опоздание балл не срезает (15.12.2026); под защитой — 69
     return (raw if cap is None else min(raw, cap)), stuck, late, over, gr
 
 def colour(s, stuck, prev):

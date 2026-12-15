@@ -15,7 +15,7 @@ h = io.open(page, encoding='utf-8').read()
 D = json.loads(re.search(r'const DATA = (.*?);\n', h, re.S).group(1))
 J = json.load(io.open(js_out, encoding='utf-8'))
 S = dict(wP=35, wE=30, wG=20, wR=10, wT=5, wP0=50, wG0=28.6, wR0=14.3, wT0=7.1, taraFull=30, taraZero=180, termPlus=0, payFull=14, payZero=90, rate=10, gFull=100, gZero=30, green=70, red=50, buf=5,
-         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0, probation=1, baseDays=30, cutStep=10, capStep=10, capMin=9)
+         stuckDays=180, minUsd=1000, sAge=30, sPlus=15, sVol=50, sDrop=10, useProfit=0, probation=1, baseDays=30, cutStep=10, capStep=0, capMin=9)
 if PROFIT: S['useProfit'] = 1
 wE = S['wE'] if S['useProfit'] else 0   # прибыль выключена — её вес 0
 # без прибыли на пульте стоят 50 · 28,6 · 14,3 · 7,1 (wP0…) — это округлённые доли 35 : 20 : 10 : 5; страница со стандартными числами считает по точным долям, поэтому здесь те же wP, wG, wR, wT
@@ -71,7 +71,7 @@ for i in range(N):
         stuck0 = x['o'][BR.index(S['stuckDays'])] >= S['minUsd']; red = stuck0 or late or over
         lateF[k][i] = bool(late)
         prob = S['probation'] and i > 0 and lateF[k][i - 1] and not red   # испытательный месяц
-        cap = max(S['capMin'], S['red'] - 1 - S['capStep'] * (st - 1)) if late else S['red'] - 1 if red else S['green'] - 1 if gr or prob else None
+        cap = S['red'] - 1 if stuck0 else None if red else S['green'] - 1 if gr or prob else None   # опоздание балл не срезает (15.12.2026)
         sc[k][i] = (raw if cap is None else min(raw, cap), red, gr)
 for k, c in enumerate(CL):
     prev = None
