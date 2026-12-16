@@ -71,8 +71,8 @@ for i in range(N):
         stuck0 = x['o'][BR.index(S['stuckDays'])] >= S['minUsd']; red = stuck0 or late or over
         lateF[k][i] = bool(late)
         prob = S['probation'] and i > 0 and lateF[k][i - 1] and not red   # испытательный месяц
-        cap = S['red'] - 1 if stuck0 else None if red else S['green'] - 1 if gr or prob else None   # опоздание балл не срезает (15.12.2026)
-        sc[k][i] = (raw if cap is None else min(raw, cap), red, gr)
+        cap = S['red'] - 1 if stuck0 else None   # опоздание балл не срезает (15.12.2026); под защитой и в испытательный месяц — тоже (16.12.2026)
+        sc[k][i] = (raw if cap is None else min(raw, cap), red, gr or prob)
 for k, c in enumerate(CL):
     prev = None
     for i in range(N):
@@ -83,7 +83,7 @@ for k, c in enumerate(CL):
         elif prev == 1: g += b; r_ -= b
         elif prev == 0: g += b; r_ += b
         cc = 0 if stuck else (2 if s >= g else 1 if s >= r_ else 0)
-        if gr: cc = min(1, cc)   # под защитой баллов поведения — не выше жёлтого
+        if gr: cc = min(1, cc)   # под защитой баллов поведения и в испытательный месяц — не выше жёлтого
         col[k][i] = cc; prev = cc
         hist = [c['a'][j] for j in range(max(0, i - 12), i) if c['a'][j] is not None]
         usual = statistics.median(hist) if hist else None

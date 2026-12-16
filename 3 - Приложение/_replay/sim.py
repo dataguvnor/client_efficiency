@@ -64,7 +64,7 @@ def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None, G=0):   # G — 
     late = X_ > 0; gr = L_ > 0 and X_ == 0
     over = not c['nt'] and (dl > cur if cur > 1 else cur == 1 and dl > 100)
     stuck0 = o180 >= S['minUsd']; stuck = stuck0 or late or over
-    cap = S['red'] - 1 if stuck0 else None if stuck else S['green'] - 1 if gr else None   # опоздание балл не срезает (15.12.2026); под защитой — 69
+    cap = S['red'] - 1 if stuck0 else None   # опоздание балл не срезает (15.12.2026); под защитой и в испытательный месяц — тоже, только не выше жёлтого (16.12.2026)
     return (raw if cap is None else min(raw, cap)), stuck, late, over, gr
 
 def colour(s, stuck, prev):
@@ -84,8 +84,9 @@ for k, c in enumerate(CL):
         dl = c['d'][i]
         tm_, lm_ = (_ST[c['n']][0], _ST[c['n']][1]) if c['n'] in _ST and M[i] <= '2026-08' else (c['tm'], c['lm'])   # до сентября — срок и лимит на 31 авг.
         s, st, lt_, _, _g = score(k, i, c['a'][i], c['o'][i][BR.index(180)], int(tm_), lm_, dl)
-        if lt_prev and not st: s = min(s, S['green'] - 1)        # испытательный месяц: прошлый месяц закрыт красным из-за опоздания
-        sc[i] = s; col[i] = colour(s, st, prev); prev = col[i]; lt_prev = lts[i] = bool(lt_)
+        sc[i] = s; col[i] = colour(s, st, prev)
+        if (lt_prev and not st) or _g: col[i] = min(1, col[i])   # испытательный месяц / под защитой баллов — не выше жёлтого
+        prev = col[i]; lt_prev = lts[i] = bool(lt_)
     ACT[k] = (sc, col); ACT_LATE[k] = lts
 
 # ---------- деньги по дням ----------
@@ -474,9 +475,8 @@ def run(k, use_points, block=True, pol='A'):   # block=False — 1С не бло
             if r is None: return None
             s, st, late, over, gr_ = r
             pm = i_parts - 1 if d in MEND and MEND[d] == i_parts else i_parts     # прошлый закрытый месяц
-            if not st and me_late.get(pm): s = min(s, S['green'] - 1)   # испытательный месяц: прошлый месяц закрыт красным из-за опоздания без защиты
             col = colour(s, st, prev_col); extra = {}
-            if gr_: col = min(1, col)                                    # под защитой баллов — не выше жёлтого
+            if gr_ or (not st and me_late.get(pm)): col = min(1, col)   # под защитой баллов / испытательный месяц — не выше жёлтого                                    # под защитой баллов — не выше жёлтого
             if pol in ('C', 'D') and over and not late:
                 extra['credit_score'] = score(k, i_parts, a, o180, (Tcap if Tcap is not None else T), 0, Dd, x6=x6s, ac=acs)[0]
         hist = [me_a[j] for j in range(max(0, i_parts - 11), i_parts + 1) if me_a.get(j) is not None]
