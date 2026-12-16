@@ -59,7 +59,8 @@ for i in range(N):
         grow = S['wG'] * lin(100 * x['x6'] / x['y6'], S['gZero'], S['gFull']) if x['y6'] > 0 else S['wG'] * (0.75 if x['x6'] > 0 else 0.5)
         reg = S['wR'] * min(1, x['ac'] / x['sp'])
         tara = S['wT'] * ((1 - lin(x['ta'], S['taraFull'], S['taraZero'])) if x['tr'] > 1 else 1) if ht else 0   # тара — в штуках; один ящик не считаем
-        raw = (pay + prof + grow + reg + tara) * 100 / (S['wP'] + wE + S['wG'] + S['wR'] + S['wT'])
+        K = 100 / (S['wP'] + wE + S['wG'] + S['wR'] + S['wT']); R = lambda z: math.floor(z * K + 0.5)   # каждая часть округляется до целого (16.12.2026)
+        raw = R(pay) + R(prof) + R(grow) + R(reg) + R(tara)
         c = CL[k]; mc = c.get('mc') or ''
         # Опоздание: срок не задан — 30 дн.; L — дней сверх срока; G — дней защиты баллами поведения; X — дней без защиты
         L = 0 if c['nt'] else max(0, x['a'] - term_on(c, x['a'], i) - S['termPlus']); G = 0

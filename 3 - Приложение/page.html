@@ -268,7 +268,9 @@ function points(v, place, ht) {
   const grow = g !== null ? WG() * lin(g, S.gZero, S.gFull) : WG() * (v.x6 > 0 ? 0.75 : 0.5);   // год назад не покупал: новый клиент 3/4
   const reg = WR() * Math.min(1, v.ac / v.sp);
   const tara = ht ? WT() * (v.tr > TMIN ? 1 - lin(v.ta, S.taraFull, S.taraZero) : 1) : null;   // всю тару вернул — все баллы
-  return [pay * k, prof === null ? null : prof * k, grow * k, reg * k, ht ? tara * k : null];
+  // Каждую часть сразу округляем до целого, балл = сумма округлённых частей (решение 16.12.2026: 49,7 за оплату — это 50, и в сумму идёт 50).
+  const R = x => Math.round(x);
+  return [R(pay * k), prof === null ? null : R(prof * k), R(grow * k), R(reg * k), ht ? R(tara * k) : null];
 }
 // Цвет. Чтобы не мигал: в цвет хуже текущего клиент уходит, только когда балл ниже черты на «запас»; в цвет лучше — когда выше на «запас».
 function colorOf(score, prev) {

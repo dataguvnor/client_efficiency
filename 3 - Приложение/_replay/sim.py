@@ -58,7 +58,8 @@ def score(k, i, a, o180, T, cur, dl, x6=None, y6=None, ac=None, G=0):   # G — 
     grow = S['wG'] * lin(100 * x6 / y6, S['gZero'], S['gFull']) if y6 > 0 else S['wG'] * (0.75 if x6 > 0 else 0.5)
     reg = S['wR'] * min(1, ac / g('sp'))
     tara = S['wT'] * ((1 - lin(g('ta'), S['taraFull'], S['taraZero'])) if g('tr') > 1 else 1) if ht else 0   # тара — в штуках
-    raw = (pay + PROF[i].get(k, 0) + grow + reg + tara) * 100 / (S['wP'] + S['wE'] + S['wG'] + S['wR'] + S['wT'])   # без прибыли — остальные части до 100
+    K = 100 / (S['wP'] + S['wE'] + S['wG'] + S['wR'] + S['wT']); R = lambda z: math.floor(z * K + 0.5)   # без прибыли — остальные части до 100; каждая часть округляется до целого (16.12.2026)
+    raw = R(pay) + R(PROF[i].get(k, 0)) + R(grow) + R(reg) + R(tara)
     T0 = T or S['baseDays']
     L_ = 0 if c['nt'] else max(0, a - T0); X_ = max(0, L_ - (0 if cur == 1 else G))   # срок не задан — 30 дн.; X_ — дней опоздания без защиты
     late = X_ > 0; gr = L_ > 0 and X_ == 0
