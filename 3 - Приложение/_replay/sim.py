@@ -141,10 +141,13 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
     good = col == 2 and not sig and not overNow and not a > T0 and s3 > 50   # за 30 дн. (отгрузки от $50, как на странице) ничего не купил — не повышаем
     why = ('не зелёный' if col != 2 else 'есть сигнал «пошёл не туда»' if sig else 'опаздывает' if a > T0
            else 'долг больше лимита' if overNow else 'за 30 дн. ничего не купил')
-    nT = T0; tw = ''
+    nT = T0; tw = ''; cut0 = False
     if c['nt']: nT = T; tw = 'срок не проверяем'
     elif pre and back is not None: nT = T0; tw = 'на предоплате купил три месяца подряд, долга нет — возвращаем на кредит'
     elif pre: nT = 0; tw = 'только предоплата'
+    elif T1 in (7, 1):   # в 1С код: 7 — предоплата, 1 — отгрузки остановлены; срок не трогаем
+        nT = T1; tw = 'в 1С код предоплаты — срок не трогаем'
+        cut0 = a > T0 and not grace and T0 * (100 - S['cut'] * max(1, math.ceil(max(0, a - T0 - G) / S['cutStep']))) // 100 <= 0
     elif T1 is not None:   # как на странице с базовым сроком: в 1С оставляем что стоит; меняем, только если срок не задан, урезаем или возвращаем после оплаты
         keep = T1 if T1 > 0 else T0
         if grace: nT = keep; tw = 'опаздывает, но есть баллы поведения — срок не трогаем'
@@ -167,7 +170,7 @@ def limits(c, T, cur, a, Dd, U, one, col, sig, d, s3=1, g=None, grace=False, loy
     # Нет продаж год назад (новый клиент) — не меняем. Еженедельных урезаний и повышений больше нет.
     if c['nt']: lw = 'лимит не проверяем'
     elif pre and back is not None: nL = max(100, r100(back)); lw = 'возврат на кредит: лимит — средние покупки в месяц за 3 месяца'
-    elif pre or nT == 0: nL = 1; lw = 'только предоплата'
+    elif pre or nT == 0 or cut0: nL = 1; lw = 'только предоплата'
     elif g is not None and (first_mon(d) if cur > 1 else (U >= 1 and not (nc and nc['rs'] < 12 and not nc.get('reg')))):
         # как на странице: заданный лимит — раз в месяц (неделя 1-го числа); не заданный в 1С — в любой понедельник, если клиент покупал за полгода или был долг в 2025 г.
         gg, Dly, ty, ly = g                              # средний долг 2025 г. × (1 + рост продаж ÷ 2), не меньше одной обычной закупки

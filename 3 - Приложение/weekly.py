@@ -171,6 +171,7 @@ def t_change(l):
     if l['tDone']: return '✓ внесено'
     if l.get('back'): return f"вернуть на кредит: {l['nT']} дн."
     if l['pre']: return 'предоплата — оставляем'
+    if l.get('code'): return ('отгрузки остановлены' if l['code'] == 'stop' else 'предоплата') + f" (срок {l['T']}) — оставляем"   # срок 7 и 1 в 1С — коды, не дни
     if not l['T']: return f"внести {l['nT']} дн." if l['nT'] else 'только предоплата'
     d = l['nT'] - l['T']
     return 'без изменений' if not d else (f'короче на {-d} дн.' if l['nT'] else 'только предоплата') if d < 0 else f'вернуть {l["nT"]} дн. (длиннее на {d})'

@@ -339,6 +339,7 @@ for u in sorted(set(um.index.get_level_values(0))):
     grp = (cards[mc]['Группа'] or '') if mc and (cards[mc].get('ГрДней') or cards[mc].get('ГрЛимит')) else ''   # срок/лимит из правила группы 1С
     tm1 = tm                                      # срок в 1С сегодня
     if BASE_T and mc and not grp and mc in BASE_T['terms'] and BASE_T['terms'][mc]['t'] is not None: tm = int(BASE_T['terms'][mc]['t'])
+    if tm in (1, 7): tm = 0   # 7 и 1 — коды предоплаты, а не дни (решение 18.12.2026): срок-база «не задан», опоздание судим от 30 дн.
     c = dict(n=u, m=manager(u), t=int(tonnes), tm=tm, tm1=tm1, lm=lm, ht=int(any(x in TARA for x in unit_cards[u])), mc=mc or '', mcn=(cards[mc]['Имя'].strip() if mc else ''), grp=grp, nt=int(any(x in NO_TERM for x in unit_cards[u])), **{f: [] for f in FIELDS})
     if mc and not c['nt']:
         if grp: c['tm'] = tm = int(TH['g0'].setdefault(u, tm))   # срок на группе 1С: истории версий нет — база = срок группы на день, когда клиента увидели впервые

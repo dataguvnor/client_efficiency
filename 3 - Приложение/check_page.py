@@ -34,7 +34,7 @@ def term_on(c, a, i):
     if c.get('th'):
         ship = (day_of(i) - _dt.timedelta(days=a or 0)).isoformat()
         for d, x in c['th']:
-            if d <= ship: t = x
+            if d <= ship and x not in (7, 1): t = x   # 7 и 1 — коды предоплаты, не дни
     return t or S['baseDays']
 _pu = re.search(r'^const PUSED = (.*?);[ \t]*//', h, re.M); PUSED = (json.loads(_pu.group(1)) if _pu else None) or {}   # месяцы, когда баллов поведения хватило на опоздание
 def _const(name):

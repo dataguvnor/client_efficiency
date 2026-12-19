@@ -232,11 +232,18 @@ const total = pt => pt.reduce((a, b) => a + b, 0);
 // Отгрузку судим по сроку, который действовал В ДЕНЬ ОТГРУЗКИ. Срок не задан — 30 дн. Урезание за опоздание, внесённое в 1С, базой не становится (c.pn).
 const dayOf = i => i === NOW ? DATA.asof.slice(0, 10) : new Date(Date.UTC(+M[i].slice(0, 4), +M[i].slice(5), 0)).toISOString().slice(0, 10);   // конец месяца i (сегодня — день данных)
 const shipDay = (i, a) => { const d = new Date(dayOf(i) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (a || 0)); return d.toISOString().slice(0, 10); };
-const hasTh = c => !!+S.termBase && !!(c.th && c.th.length);
-const Tcur = c => hasTh(c) ? c.th[c.th.length - 1][1] : c.tm;   // срок-база сегодня — для новых отгрузок и для предложения
+// Два срока в 1С — не дни, а коды (решение 18.12.2026, файл «Финальные сроки и лимиты»): 7 — предоплата, клиент хороший, заказы принимаем;
+// 1 — предоплата, отгрузки остановлены, заказы не принимаем. Как дни их не читаем: опоздание судим по прежнему сроку-базе, срок в 1С не трогаем.
+const PRE_T = 7, STOP_T = 1, tcode = t => t === STOP_T ? 'stop' : t === PRE_T ? 'pre' : null;
+const T1of = c => c.tm1 === undefined ? (c.tmJ === undefined ? c.tm : c.tmJ) : c.tm1, ccode = c => c.nt ? null : tcode(T1of(c));   // код в карточке 1С сегодня
+const CODE_W = { pre: `В 1С срок ${PRE_T} — это предоплата: клиент хороший, заказы принимаем.`, stop: `В 1С срок ${STOP_T} — отгрузки остановлены: заказ клиент оставить может, но мы его не принимаем.` };
+const CODE_S = { pre: 'предоплата', stop: 'отгрузки остановлены' };
+const thD = c => (c.th || []).filter(x => !tcode(x[1])), lastTh = c => { const t = thD(c); return t[t.length - 1]; };   // решения отдела продаж о сроке в днях (коды — не дни)
+const hasTh = c => !!+S.termBase && thD(c).length > 0;
+const Tcur = c => hasTh(c) ? lastTh(c)[1] : c.tm;   // срок-база сегодня — для новых отгрузок и для предложения
 function T0of(c, v, i = NOW) {
   if (!hasTh(c) || !v) return c.tm || S.baseDays;
-  const ship = shipDay(i, v.a); let t = c.tm; for (const [d, x] of c.th) if (d <= ship) t = x;
+  const ship = shipDay(i, v.a); let t = c.tm; for (const [d, x] of thD(c)) if (d <= ship) t = x;
   return t || S.baseDays;
 }
 const late = (c, v, i = NOW) => !!+S.termRed && !c.nt && v.a > T0of(c, v, i) + (+S.termPlus || 0);
@@ -359,12 +366,24 @@ function fpick(col, f) {
 // Риск стать хуже (порядок на вкладке «Проверка прогноза»): зелёному — стать жёлтым или красным, жёлтому — красным
 const frisk = (col, f) => !f ? 0 : col === 2 ? f.p[0] + f.p[1] : col === 1 ? f.p[0] : 0;
 // Что будет, если клиент оплатит долг старше 60 дней, старше 30 дней или весь
+// Сколько дней будет ждать оплаты самая старая отгрузка, если от долга останется rest (оплаты гасят самые старые отгрузки — как aging() в score.py).
+// null — посчитать нельзя (нет отгрузок по дням или они не покрывают остаток). Обзор 19.12.2026: раньше после частичной оплаты подставлялась граница 60 или 30 дн.
+function ageLeft(c, i, rest) {
+  if (rest <= 100) return 0;
+  const sh = c.hx && c.hx.sh; if (!sh) return null;
+  const off = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2023, 9, 1)) / 864e5);
+  const y = +M[i].slice(0, 4), m = +M[i].slice(5), ds = i === NOW ? (AT || DATA.asof.slice(0, 10)) : null, end = ds ? off(+ds.slice(0, 4), +ds.slice(5, 7), +ds.slice(8, 10)) : off(y, m, new Date(Date.UTC(y, m, 0)).getUTCDate());
+  const tol = Math.min(100, 0.01 * rest); let left = rest, oldest = end;
+  for (let q = sh.length - 1; q >= 0; q--) { const d = sh[q][0]; if (d > end) continue; if (left > tol) oldest = d; left -= Math.min(sh[q][1], left); if (left <= 0.005) break; }
+  return left > 0.005 && left > tol ? null : end - oldest;
+}
 function whatIf(k, i) {
   const c = CL[k], r = RES[k], v = V(c, i), place = r.n[i] > 1 ? (r.n[i] - r.pos[i]) / (r.n[i] - 1) : 1, out = [];
   for (const [days, amt] of [[60, c.o[i][BR.indexOf(60)]], [30, c.o[i][BR.indexOf(30)]], [0, Math.max(0, c.d[i])]]) {
     if (amt < 1 || v.a <= days) continue;
-    const v2 = Object.assign({}, v, { a: days, d: v.d - amt }), pt = points(v2, place, c.ht), sc = total(pt), pb = r.prob[i] || (r.late[i] && i > 0 && r.late[i - 1] === true && +S.probation);   // после опоздания — испытательный месяц: не выше жёлтого
-    out.push({ days, amt, sc, col: late(c, v2, i) || over(c, v2) ? 0 : pb ? Math.min(1, colorOf(sc, r.col[i])) : colorOf(sc, r.col[i]) });
+    const rest = v.d - amt, a2 = ageLeft(c, i, rest), exact = a2 !== null,   // после оплаты самой старой становится другая отгрузка — её возраст считаем по отгрузкам
+      v2 = Object.assign({}, v, { a: exact ? a2 : days, d: rest }), pt = points(v2, place, c.ht), lt = late(c, v2, i), ov = over(c, v2), sc = total(pt), pb = r.prob[i] || (r.late[i] && i > 0 && r.late[i - 1] === true && +S.probation);   // после опоздания — испытательный месяц: не выше жёлтого
+    out.push({ days, amt, sc, lt, ov, exact, col: lt || ov ? 0 : pb ? Math.min(1, colorOf(sc, r.col[i])) : colorOf(sc, r.col[i]) });
   }
   return out;
 }
@@ -389,12 +408,12 @@ function limits(k, i = NOW) {
   const c = CL[k], r = RES[k], v = V(c, i);
   if (r.col[i] === null) return null;
   const U = (c.s6 || 0) / 6, D0 = Math.max(0, c.d[i]), D = D0 > 100 ? D0 : 0;   // долг до $100 не считаем
-  const pre = c.lm === 1, T = Tcur(c), T1 = c.tm1 === undefined ? c.tm : c.tm1, dn = x => `${x} дн.`;   // T — срок-база сегодня; T1 — что стоит в 1С сегодня
+  const pre = c.lm === 1, T = Tcur(c), T1 = c.tm1 === undefined ? c.tm : c.tm1, code = pre ? null : ccode(c), dn = x => `${x} дн.`;   // T — срок-база сегодня; T1 — что стоит в 1С сегодня
   const a = v.a, T0 = T || S.baseDays, Ts = T0of(c, v, i);   // Ts — срок, действовавший в день самой старой неоплаченной отгрузки
   // Баллы поведения: 1 балл = 1 день на оплату просрочки без наказания. Отгрузку баллы НЕ открывают — 1С блокирует заказ, пока есть просрочка.
   // Пока защита действует — «шанс»: клиент жёлтый, срок не трогаем. Защита кончилась (или баллов не было) — «чёрный список»:
   // сразу минус 20% исходного срока, потом ещё минус 20% за каждые следующие 10 дней; 100% — только предоплата.
-  const wk = i === NOW && !AT && WEEKP && c.mc && !trial() ? WEEKP[c.mc] : null;   // числа на пульте изменены — считаем заново
+  const wk0 = i === NOW && !AT && WEEKP && c.mc && !trial() ? WEEKP[c.mc] : null, wk = code && wk0 && wk0.nT !== T1 ? null : wk0;   // в 1С код, а понедельник предлагал другой срок — не берём   // числа на пульте изменены — считаем заново
   const P = i === NOW && PT && c.mc && !c.nt ? (PT[c.mc] || 0) : null;
   const li = lateInfo(c, v, i), isLate = li.L > 0, lateD = li.L, grace = !pre && li.L > 0 && li.ok, left = grace ? li.G - li.L : 0;
   const ref0 = c.lm > 1 ? c.lm : r100(U * T0 / 30), overNow = !pre && (c.lm > 1 ? D > c.lm : U >= 1 && D > ref0 && isLate);   // долг больше лимита из 1С; без лимита в 1С — только если опаздывает
@@ -405,10 +424,12 @@ function limits(k, i = NOW) {
   // срок. С базовым сроком (BASE): в 1С оставляем то, что стоит, — «новый» отличается от «сейчас» только когда срок не задан, когда урезаем
   // за опоздание и когда возвращаем срок после оплаты (в 1С стоит наше урезание, c.pn). Срок-база — максимум и мерка опоздания.
   const keep = T1 > 0 ? T1 : T0, pen = c.pn !== undefined && c.pn !== null && +c.pn === T1 && T1 < T0;
-  const baseWhy = hasTh(c) ? `отдел продаж поставил ${c.th[c.th.length - 1][0].split('-').reverse().join('.')}` : T ? `как в 1С на ${BASE || 'сегодня'}` : `на ${BASE || 'сегодня'} срок не был задан`;
-  let nT = T0, tw;
+  const baseWhy = hasTh(c) ? `отдел продаж поставил ${lastTh(c)[0].split('-').reverse().join('.')}` : T ? `как в 1С на ${BASE || 'сегодня'}` : `на ${BASE || 'сегодня'} срок не был задан`;
+  let nT = T0, tw, cut0 = false;   // cut0 — в 1С код предоплаты, а старая отгрузка просрочена так, что срок по правилу дошёл бы до 0: в долг не отгружаем
   if (c.nt) { nT = T; tw = 'Срок у этого клиента не проверяем.'; }
   else if (back) { nT = T0; tw = `В 1С только предоплата, но клиент покупает три месяца подряд и долга нет — возвращаем на кредит: срок ${dn(T0)} (${baseWhy}).`; }
+  else if (code) { nT = T1; cut0 = isLate && !grace && Math.floor(T0 * (100 - S.cut * Math.max(1, li.st)) / 100) <= 0;
+    tw = (isLate ? `В 1С срок ${T1} — ${code === 'stop' ? 'отгрузки остановлены' : 'предоплата'}.` : CODE_W[code]) + ' Срок не трогаем.' + (isLate ? ` Старая отгрузка ждёт оплаты ${dn(a)} при сроке ${dn(Ts)}.` : ''); }
   else if (pre) { nT = 0; tw = `В 1С только предоплата — оставляем. Кредит вернём после трёх месяцев покупок подряд без долга (сейчас ${v.rn || 0}).`; }
   else if (!BASE) {   // без базового срока (переключатель «срок из 1С сегодня» или нет файла сроков): прежнее правило
     if (grace) { nT = T0; tw = `Опаздывает на ${dn(lateD)}, но у клиента есть баллы поведения — дни на оплату. Срок на этой неделе не урезаем.`; }
@@ -450,7 +471,7 @@ function limits(k, i = NOW) {
   if (c.nt) { nL = cur; lw = 'Лимит у этого клиента не проверяем.'; }
   else if (back) { nL = Math.max(100, r100((v.s3 || 0) / 3)); lw = `На предоплате купил три месяца подряд — возвращаем на кредит. Лимит — средние покупки в месяц за 3 месяца: ${usd(nL)}.`; }
   else if (pre) { nL = 1; lw = 'Только предоплата — оставляем.'; }
-  else if (nT === 0) { nL = 1; lw = 'Новый срок 0 — только предоплата (в 1С лимит 1).'; }
+  else if (nT === 0 || cut0) { nL = 1; lw = cut0 ? 'Старая отгрузка сильно просрочена — в долг не отгружаем (в 1С лимит 1).' : 'Новый срок 0 — только предоплата (в 1С лимит 1).'; }
   else if (!isNew && cur > 1) {
     nL = cur;
     if (td.now && target > cur && (isLate || overNow)) lw = `${isLate ? 'Опаздывает' : 'Долг больше лимита'} — лимит не повышаем. По правилу было бы ${usd(target)}.`;
@@ -480,13 +501,13 @@ function limits(k, i = NOW) {
   // Повышение из понедельника не держим, если клиент с тех пор опоздал или превысил лимит; уже на предоплате — не трогаем.
   const wUp = w && (w.nT > (w.T || S.baseDays) || (w.cur > 1 && w.nL > w.cur));
   if (w && !c.nt && !(wUp && (isLate || overNow)) && !(pre && w.cur !== 1 && w.nT !== 0 && w.nL !== 1)) {
-    tDone = w.nT !== (w.T || 0) && (T1 === w.nT || (w.nT === 0 && pre));
+    tDone = !code && w.nT !== (w.T || 0) && (T1 === w.nT || (w.nT === 0 && pre));
     lDone = w.nL !== null && w.nL !== w.cur && cur === w.nL;
     nT = w.nT; nL = w.nL;
-    tw = tDone ? `Внесено в 1С на этой неделе (было: ${w.T ? dn(w.T) : 'не задан'}).` : w.tw;
+    tw = code ? tw : tDone ? `Внесено в 1С на этой неделе (было: ${w.T ? dn(w.T) : 'не задан'}).` : w.tw;
     lw = lDone ? `Внесено в 1С на этой неделе (было: ${w.cur > 1 ? usd(w.cur) : w.cur === 1 ? 'предоплата' : 'не задан'}).` : w.lw;
   }
-  return { T: T1, TB: T, T10: T1 || S.baseDays, T0: Ts, nT, tw: tw.replace(/\.\./g, '.'), cur, nL, lw: lw.replace(/\.\./g, '.'), D, U, pre, nt: !!c.nt, tDone, lDone, P, can, grace, loyal, lowLim, back: back && nL > 1, late: lateD };
+  return { T: T1, TB: T, T10: T1 || S.baseDays, T0: Ts, nT, tw: tw.replace(/\.\./g, '.'), cur, nL, lw: lw.replace(/\.\./g, '.'), D, U, pre, code, nt: !!c.nt, tDone, lDone, P, can, grace, loyal, lowLim, back: back && nL > 1, late: lateD };
 }
 // Что сказать менеджеру — коротко (письмо и понедельничный список)
 function todo(k, i = NOW) {
@@ -494,6 +515,8 @@ function todo(k, i = NOW) {
   if (!l) return '';
   if (l.can && l.can.kind === 'grace') out.push(`клиент в просрочке ${l.can.late} дн., за баллы поведения у него ` + (l.can.left ? `ещё ${l.can.left} дн. на оплату` : 'сегодня последний день на оплату') + ' — напомнить об оплате, отгружать нельзя');
   if (l.can && l.can.kind === 'black') out.push(`чёрный список: просрочка ${l.can.late} дн., дней на оплату нет — требовать оплату, не отгружать`);
+  if (l.code === 'stop') out.push('отгрузки остановлены (в 1С срок 1): заказы не принимаем');
+  if (!AT) {   // прошлый день («История»): что было — показываем, а указаний менять 1С не даём
   if (!l.pre && !l.nt && !l.T && l.nT > 0) out.push(`внести в 1С срок ${l.nT} дн. (сейчас не задан)`);
   else if (!l.pre && !l.nt && l.nT < l.T10) out.push(l.nT > 0 ? `сократить срок оплаты с ${l.T10} до ${l.nT} дн.` : `перевести на предоплату (срок ${l.T0} дн. сильно превышен)`);
   if (l.cur > 1 && l.nL < l.cur) out.push(l.nL > 0 ? `снизить лимит долга с ${usd(l.cur)} до ${usd(l.nL)}` : 'не отгружать в долг, пока не погасит');
@@ -503,6 +526,7 @@ function todo(k, i = NOW) {
   if (l.cur === 0 && l.nL > 1 && l.D > l.nL && V(CL[k], i).a > l.T0) out.push(`внести в 1С лимит ${usd(l.nL)}: долг ${usd(l.D)} уже больше — не отгружать в долг, пока не станет меньше`);
   if (l.T && l.nT > l.T) out.push(BASE ? `вернуть в 1С срок ${l.nT} дн. вместо ${l.T}: опоздание оплачено` : `можно увеличить срок с ${l.T} до ${l.nT} дн.`);
   if (l.cur > 1 && l.nL > l.cur) out.push(`можно поднять лимит с ${usd(l.cur)} до ${usd(l.nL)}`);
+  }
   const s = r.sig[i].join(' ');
   if (/покупает меньше/.test(s)) out.push('узнать, почему стал брать меньше (ушёл к другому поставщику? сезон? нет денег?)');
   if (/платит медленнее/.test(s) && !(l.nT < l.T10)) out.push('позвонить и договориться о дате оплаты старой отгрузки');
@@ -590,27 +614,29 @@ function simPoints() {
   const j0 = 0;   // с января 2024 (решение 14.12.2026): проверяем всю идею на прошлом, а не только с 2026 года
   const off = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(2023, 9, 1)) / 864e5);
   const DAY = AT || DATA.asof.slice(0, 10), endOff = off(+DAY.slice(0, 4), +DAY.slice(5, 7), +DAY.slice(8, 10));
-  const st = CL.map(c => c.hx && c.mc ? { p: 0, gr: 0, sp: [], out: new Set(), hm: [], hs: [], hd: {} } : null);
+  const st = CL.map(c => c.hx && c.mc ? { p: 0, gr: 0, sp: [], cov: [], ll: false, hm: [], hs: [], hd: {} } : null);
   const age = (sh, debt, end) => { if (debt <= 100) return 0; const tol = Math.min(100, 0.01 * debt); let left = debt, oldest = end;
     for (let q = sh.length - 1; q >= 0; q--) { const d = sh[q][0]; if (d > end) continue; if (left > tol) oldest = d; left -= Math.min(sh[q][1], left); if (left <= 0.005) break; }
     if (left > 0.005 && left > tol) oldest = 0; return end - oldest; };
   for (let j = j0; j <= NOW; j++) {
     const y = +M[j].slice(0, 4), m = +M[j].slice(5), nd = new Date(Date.UTC(y, m, 0)).getUTCDate(), a0 = off(y, m, 1), i = j + DATA.ev, mon = M[j];
     const last = Math.min(a0 + nd - 1, endOff);
-    CL.forEach((c, k) => { const s = st[k]; if (s) s.hs[j] = 0; if (!s || c.nt || c.lm === 1 || !+S.termRed) { if (s) s.gr = 0; return; }
+    CL.forEach((c, k) => { const s = st[k]; if (s) s.hs[j] = 0; if (!s || c.nt || c.lm === 1 || !+S.termRed) { if (s) { s.gr = 0; s.ll = false; } return; }
       const h = c.hx, dm = h.dm, T = (c.tm || +S.baseDays) + (+S.termPlus || 0); let debt = h.G[i - 1] || 0, q = 0;
       while (q < dm.length && dm[q][0] < a0) q++;
       for (let d = a0; d <= last; d++) {
         while (q < dm.length && dm[q][0] === d) debt += dm[q++][1];
         const late = Math.max(0, age(h.sh, debt, d) - T);
-        if (!late) { s.gr = 0; if (d > endOff - 100) s.hd[d] = [s.p, 0]; continue; }
+        if (!late) { s.gr = 0; s.ll = false; if (d > endOff - 100) s.hd[d] = [s.p, 0]; continue; }
         if (late < s.gr) s.gr = late;
         const take = Math.min(s.p, late - s.gr);
         if (take > 0) { s.p -= take; s.gr += take; s.sp.push([d, mon]); s.hs[j] += take; }
-        if (late > s.gr && s.gr) { s.out.add(mon); for (const e of s.sp) if (e[0] >= d - late) s.out.add(e[1]); }
+        s.ll = late <= s.gr;   // в конце этого дня опоздание целиком прикрыто баллами
         if (d > endOff - 100) s.hd[d] = [s.p, s.gr];
       } });
-    PU = {}; CL.forEach((c, k) => { const s = st[k]; if (!s) return; const ms = [...new Set(s.sp.map(e => e[1]))].filter(x => !s.out.has(x)); if (ms.length) PU[c.mc] = ms; });
+    // Месяц «под защитой» — если в его последний день опоздание было прикрыто баллами. Записываем, как было в тот день: то, что защита кончилась позже,
+    // прошлый месяц не меняет (19.12.2026: иначе «История» на конец месяца и таблицы по месяцам показывали разный цвет).
+    PU = {}; CL.forEach((c, k) => { const s = st[k]; if (!s) return; const ms = s.ll ? s.cov.concat(mon) : s.cov; if (j < NOW && s.ll) s.cov.push(mon); if (ms.length) PU[c.mc] = ms.slice(); });
     if (j < NOW) { const R = compute();   // месяц закрыт: +5 тем, кто закрыл его с баллом от 80 и баллы в нём не тратил
       CL.forEach((c, k) => { const s = st[k]; if (!s) return; const sc = R[k].sc[j];
         if (sc !== null && R[k].col[j] !== 0 && !R[k].gr[j] && !R[k].prob[j] && Math.floor(sc) >= S.ptsMin && s.p < S.ptsCap && !s.sp.some(e => e[1] === mon)) s.p += Math.min(S.ptsAdd, S.ptsCap - s.p); }); }   // месяц закрыт красным — +5 не даём (15.12.2026); под защитой и в испытательный месяц — тоже (как было при потолке 69)
@@ -754,12 +780,12 @@ function wm(k, word, ang) {
 // Сколько дней ждёт оплаты самая старая неоплаченная отгрузка, и как обычно у клиента (середина за 12 мес.).
 // Стрелка, если разница 5+ дней: красная вверх — платит дольше обычного, зелёная вниз — быстрее.
 const payArr = (cls, ang) => `<span class="wm"><svg class="ar ${cls}" viewBox="0 0 32 32" width="18" height="18"><path d="M3 11H17V4L29 16L17 28V21H3Z" transform="rotate(${ang} 16 16)"/></svg></span>`;
-const termTxt = c => c.nt ? 'Срок из 1С у этого клиента не проверяем.' : Tcur(c) ? `Срок оплаты ${hasTh(c) ? '(отдел продаж поставил ' + c.th[c.th.length - 1][0].split('-').reverse().join('.') + ')' : TW} — ${Tcur(c)} дн.` : `Срок оплаты в 1С не задан — считаем ${S.baseDays} дн.`;
+const termTxt = c => c.nt ? 'Срок из 1С у этого клиента не проверяем.' : (Tcur(c) ? `Срок оплаты ${hasTh(c) ? '(отдел продаж поставил ' + lastTh(c)[0].split('-').reverse().join('.') + ')' : TW} — ${Tcur(c)} дн.` : `Срок оплаты в 1С не задан — считаем ${S.baseDays} дн.`) + (ccode(c) && c.lm !== 1 ? ' ' + CODE_W[ccode(c)] : '');
 function payCell(k) {
   const a = CL[k].a[NOW], u = RES[k].usual[NOW]; if (a === null || a === undefined) return '—';
   const d = u === null ? 0 : a - u, t = d >= 5 ? `дольше обычного на ${Math.round(d)} дн.` : d <= -5 ? `быстрее обычного на ${Math.round(-d)} дн.` : 'как обычно';
   return `<span class="nw" title="Самая старая неоплаченная отгрузка ждёт ${a} дн.${u === null ? '' : ', обычно ' + Math.round(u) + ' — ' + t}">` +
-    (u === null ? '' : d >= 5 ? payArr('r', -45) : d <= -5 ? payArr('g', 45) : payArr('n', 0)) + `<b>${a}</b> дн.</span>` + `<span class="mg">${u === null ? '' : 'обычно ' + Math.round(u)}${Tcur(CL[k]) && !CL[k].nt ? (u === null ? '' : ' · ') + (RES[k].late[NOW] ? '<span class="bad">срок ' + Tcur(CL[k]) + '</span>' : 'срок ' + Tcur(CL[k])) : ''}</span>`;
+    (u === null ? '' : d >= 5 ? payArr('r', -45) : d <= -5 ? payArr('g', 45) : payArr('n', 0)) + `<b>${a}</b> дн.</span>` + `<span class="mg">${u === null ? '' : 'обычно ' + Math.round(u)}${Tcur(CL[k]) && !CL[k].nt ? (u === null ? '' : ' · ') + (RES[k].late[NOW] ? '<span class="bad">срок ' + Tcur(CL[k]) + '</span>' : ccode(CL[k]) ? CODE_S[ccode(CL[k])] : 'срок ' + Tcur(CL[k])) : ccode(CL[k]) ? (u === null ? '' : ' · ') + CODE_S[ccode(CL[k])] : ''}</span>`;
 }
 const wsamp = ang => `<span class="wm"><svg class="ar r" viewBox="0 0 32 32" width="16" height="16"><path d="M3 11H17V4L29 16L17 28V21H3Z" transform="rotate(${ang} 16 16)"/></svg></span>`;
 const fcCell = k => RES[k].col[NOW] === null ? '—' : fcMark(RES[k].col[NOW], FC[k]);
@@ -904,7 +930,7 @@ function chart(k, at = NOW) {
 
 /* ----- Проверка прогноза ----- */
 function testView() {
-  const H = +S.H, opts = []; for (let T = 12; T + H <= NOW; T++) opts.push(T);
+  const H = +S.H, opts = []; for (let T = 12; T + H <= LAST; T++) opts.push(T);   // итог сверяем только с закрытым месяцем
   if (st.testT === null || !opts.includes(st.testT)) {          // по умолчанию — конец месяца примерно полгода назад
     const want = new Date(ASOF); want.setMonth(want.getMonth() - 6);
     st.testT = opts.reduce((a, T) => Math.abs(new Date(+M[T].slice(0, 4), +M[T].slice(5), 0) - want) < Math.abs(new Date(+M[a].slice(0, 4), +M[a].slice(5), 0) - want) ? T : a, opts[opts.length - 1]);
@@ -1036,7 +1062,7 @@ function changes() {
 }
 let DEFCNT = null;   // сколько зелёных / жёлтых / красных по стандартным числам (считаем один раз)
 function applyTerm() {   // срок, от которого считаем (переключатель termBase): 1 — как в 1С на июнь 2026 (c.tmJ), 0 — что стоит в 1С сегодня (c.tm1)
-  CL.forEach(c => { if (c.tmJ === undefined) c.tmJ = c.tm; c.tm = BASE0 && !+S.termBase && c.tm1 !== undefined ? c.tm1 : c.tmJ; });
+  CL.forEach(c => { if (c.tmJ === undefined) c.tmJ = c.tm; c.tm = BASE0 && !+S.termBase && c.tm1 !== undefined && !tcode(c.tm1) ? c.tm1 : c.tmJ; });   // код (7, 1) — не дни: остаётся срок-база
   BASE = BASE0 && +S.termBase ? BASE0 : null; TW = BASE ? `(как в 1С на ${BASE})` : 'в 1С';
 }
 function defCnt() {
@@ -1063,7 +1089,7 @@ function limXlsx() {
   const rows = [];
   CL.forEach((c, k) => { const l = limits(k), r = RES[k]; if (!l || l.nt || !c.mc) return;
     const stay = l.pre && !l.back, a = c.a[NOW];
-    const tc = l.back ? `вернуть на кредит: ${l.nT} дн.` : l.pre ? 'предоплата — оставляем' : !l.T ? (l.nT ? `внести ${l.nT} дн.` : 'только предоплата')
+    const tc = l.back ? `вернуть на кредит: ${l.nT} дн.` : l.pre ? 'предоплата — оставляем' : l.code ? `${CODE_S[l.code]} (срок ${l.T}) — оставляем` : !l.T ? (l.nT ? `внести ${l.nT} дн.` : 'только предоплата')
       : l.nT === l.T ? 'без изменений' : l.nT < l.T ? (l.nT ? `короче на ${l.T - l.nT} дн.` : 'только предоплата') : `вернуть ${l.nT} дн. (длиннее на ${l.nT - l.T})`;
     const lc = l.back ? `вернуть на кредит: ${usd(l.nL)}` : l.pre ? 'предоплата — оставляем' : l.nL === null ? 'не считаем' : l.nL === 1 ? 'только предоплата'
       : !l.cur ? `внести ${usd(l.nL)}` + (l.D > l.nL ? ' — долг уже больше' : '') : l.nL === l.cur ? 'без изменений' : l.nL < l.cur ? `ниже на ${usd(l.cur - l.nL)}` : `выше на ${usd(l.nL - l.cur)}`;
@@ -1129,7 +1155,7 @@ function rulesView() {
   <details class="box"><summary>Цвет</summary>
     <p>${badge(2)} балл ${inp('green')} и выше. ${badge(0)} ниже ${inp('red')}. Между ними ${badge(1)}.</p>
     <p><b>Какой срок считаем сроком клиента:</b> ${sel('termBase', [1, 0])} (1 — как в карточке 1С на ${BASE0 || 'июнь 2026'}; 0 — что стоит в 1С сегодня). ${BASE0 ? `Часть сроков в 1С после ${BASE0} снизили по ошибке, поэтому по умолчанию — срок на ${BASE0}; он же максимум: выше не поднимаем никому.` : 'Файла сроков на июнь 2026 нет — считаем по срокам 1С на сегодня.'}
-    У клиентов, чей срок задан на группе 1С, — срок группы на сегодня. Срок не задан (0) — считаем ${inp('baseDays')} дн., все правила обычные. Прошлые месяцы судим по этому сроку; после того как отдел продаж поставит клиенту новый срок, новые отгрузки судим по новому.</p>
+    У клиентов, чей срок задан на группе 1С, — срок группы на сегодня. Срок не задан (0) — считаем ${inp('baseDays')} дн., все правила обычные. <b>Два срока в 1С — не дни, а отметки:</b> ${PRE_T} — предоплата, клиент хороший, заказы принимаем; ${STOP_T} — предоплата, отгрузки остановлены, заказы не принимаем. Такой срок программа не меняет и как дни не читает: если у клиента осталась старая неоплаченная отгрузка, её судим по прежнему сроку. Прошлые месяцы судим по этому сроку; после того как отдел продаж поставит клиенту новый срок, новые отгрузки судим по новому.</p>
     <p><b>Опоздание:</b> самая старая неоплаченная отгрузка ждёт дольше срока клиента больше чем на ${inp('termPlus')} дн. ${sel('termRed', [1, 0])} (1 — правило включено, 0 — выключено). Галочку «Не проверять лимит» не учитываем. 
     Пока опоздание закрыто баллами поведения (1 балл = 1 день) — клиент <b>не выше жёлтого</b>, балл по частям. Защита кончилась или баллов не было — клиент <b>красный</b>, но балл за опоздание <b>не срезаем</b>: он считается по частям, как у всех (решение 15.12.2026; раньше — не выше ${S.red - 1} и ещё минус 10 каждые 10 дней). То же при долге больше лимита: клиент красный, балл по частям. Поэтому у красного клиента балл может быть и выше ${S.red - 1}. Только при долге старше ${S.stuckDays} дней балл не выше ${S.red - 1}.</p>
     <p><b>Лимит долга из 1С:</b> если долг больше лимита из карточки 1С — клиент красный. ${sel('limRed', [1, 0])} (1 — включено). Лимит 0 в 1С — не задан, правило не действует;
@@ -1262,9 +1288,9 @@ function letterClient(k, copy) {
   const cutL = on && !l.pre && !toPre && l.cur > 1 && l.nL > 1 && l.nL < l.cur;
   const tOf = T0 === Tn ? `kelishilgan to‘lov muddati — ${dn(T0)}` : `ushbu yuk uchun amal qilgan to‘lov muddati — ${dn(T0)}`;
   const F = [];   // строки таблицы «Hisobingiz»
-  F.push(['Qarzdorlik', us(D > 100 ? D : 0)]);
+  F.push(['Qarzdorlik', us(D)]);
   if (D > 100) F.push(['Eng eski to‘lanmagan yuk', `jo‘natilganiga ${dn(v.a)} bo‘ldi`]);
-  if (on) F.push(l.pre && !back ? ['To‘lov sharti', 'oldindan to‘lov'] : back ? ['To‘lov muddati (hozirgi → yangi)', `oldindan to‘lov → ${dn(nT)}`]
+  if (on) F.push(l.code || (l.pre && !back) ? ['To‘lov sharti', 'oldindan to‘lov'] : back ? ['To‘lov muddati (hozirgi → yangi)', `oldindan to‘lov → ${dn(nT)}`]
     : toPre ? ['To‘lov muddati (hozirgi → yangi)', `${dn(Tn)} → oldindan to‘lov`] : cutT || upT ? ['To‘lov muddati (hozirgi → yangi)', `${dn(Tn)} → ${dn(nT)}`] : ['To‘lov muddati', dn(Tn)]);
   if (on && back) F.push(['Kredit limiti (yangi)', us(l.nL)]);
   else if (on && !l.pre && !toPre && l.cur > 1) F.push(cutL ? ['Kredit limiti (hozirgi → yangi)', `${us(l.cur)} → ${us(l.nL)}`] : ['Kredit limiti', us(l.cur)]);
@@ -1280,6 +1306,7 @@ function letterClient(k, copy) {
     P.push('E’tiboringizga shuni ma’lum qilamizki, muddati o‘tgan to‘lov mavjud bo‘lganda tizimimiz yangi yukni rasmiylashtirishga ruxsat bermaydi. To‘lov kelib tushishi bilanoq yuk jo‘natishni davom ettiramiz.');
   } else if (D > 100) {
     P.push(`${day} holatiga qarzdorligingiz — <b>${us(D)}</b>. Eng eski yuk ${v.a} kundan beri to‘lovni kutmoqda; ${tOf}` + (T0 - v.a > 0 ? `, muddat tugashiga ${dn(T0 - v.a)} qoldi.` : ', to‘lov muddati bugun tugaydi.') + (sigPay ? '' : ' To‘lovlarni o‘z vaqtida amalga oshirayotganingiz uchun rahmat.'));
+  } else if (D >= 1) { P.push(`${day} holatiga hisobingizda kichik qoldiq bor — <b>${us(D)}</b>. To‘lovlarni o‘z vaqtida amalga oshirayotganingiz uchun rahmat — bu biz uchun juda muhim.`);
   } else if (!quiet) P.push('Bugungi kunda to‘lanmagan yuklaringiz yo‘q. To‘lovlarni o‘z vaqtida amalga oshirayotganingiz uchun rahmat — bu biz uchun juda muhim.');
   if (!late && upT) P.push(`Qarzdorlikni to‘laganingiz uchun rahmat. To‘lov muddatingiz <b>${Tn} kundan ${nT} kunga</b> ${l.tDone ? 'tiklandi' : 'tiklanadi'}.`);
   if (!late && (cutT || toPre)) P.push(toPre ? `E’tiboringizga ma’lum qilamizki, hisobingiz <b>oldindan to‘lov</b> asosiga ${l.tDone ? 'o‘tkazildi' : 'o‘tkaziladi'}.` : `E’tiboringizga ma’lum qilamizki, yangi yuklaringiz uchun to‘lov muddati <b>${Tn} kundan ${nT} kunga</b> ${l.tDone ? 'o‘zgartirildi' : 'o‘zgartiriladi'}.`);
@@ -1327,7 +1354,7 @@ function letter(k) {
   ${row('Долг сегодня', usd(c.d[i]))}
   ${v.tr > TMIN ? row('Тара не возвращена', `${yash(v.tr)}, самая старая ${v.ta} дн.`) : ''}
   ${row('Самая старая неоплаченная отгрузка ждёт', v.a + ' дн.' + (r.usual[i] !== null ? ` (обычно ${Math.round(r.usual[i])})` : ''))}
-  ${l ? row('Срок оплаты в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.back ? `предоплата → ${l.nT} дн.` : l.pre ? 'предоплата' : `${l.T || 'не задан'} → ${l.nT} дн.`) : ''}
+  ${l ? row('Срок оплаты в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.back ? `предоплата → ${l.nT} дн.` : l.pre ? 'предоплата' : l.code ? `${l.T} — ${CODE_S[l.code]} · не меняем` : `${l.T || 'не задан'} → ${l.nT} дн.`) : ''}
   ${l ? row('Лимит долга в 1С: сейчас → предлагаем', l.nt ? 'не проверяем' : l.back ? `предоплата → ${usd(l.nL)}` : l.pre ? 'предоплата' : `${l.cur ? usd(l.cur) : 'не задан'} → ${l.nL === null ? 'не считаем' : usd(l.nL)}`) : ''}
   ${l && l.P !== null && l.P !== undefined ? row('Баллы поведения (0–20)', `${l.P}` + (l.can ? ` · ${esc(l.can.t)}` : '')) : ''}
   ${WE() ? row('Прибыль за последние 12 мес.', usd(r.ep[i]) + (v.ok ? ` (после отката ${usd(v.ok)})` : '')) : ''}
